@@ -26,7 +26,7 @@ export async function listUsers(auth: Auth, f: UserListFilter) {
     }
     const rows = await tx
       .select({
-        id: users.id, fullName: users.fullName, isStaff: users.isStaff, status: users.status, mfaEnabled: users.mfaEnabled, createdAt: users.createdAt,
+        id: users.id, fullName: users.fullName, isStaff: users.isStaff, status: users.status, mfaEnabled: userColumns.mfaEnabled, createdAt: users.createdAt,
       })
       .from(users)
       .where(and(...conds))

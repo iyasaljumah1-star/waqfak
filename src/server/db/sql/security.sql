@@ -2755,6 +2755,41 @@ CREATE POLICY eb_system ON engine_blocks FOR ALL TO waqfak_system
   USING (session_user NOT IN ('waqfak_app', 'waqfak_auth'))
   WITH CHECK (session_user NOT IN ('waqfak_app', 'waqfak_auth'));
 
+-- ── Stage 11.2 (owner's order «خامسًا»/1, rest of R111-S-9): the second-factor state is not in the directory ──
+-- Whether an account has a second factor tells an attacker which staff accounts to aim at. The application role no
+-- longer reads the column; app_user_mfa() gives it to the person themselves, to those who administer accounts, and to
+-- the system — anyone else gets NULL. (Names and the staff flag stay: they label the client's own records.)
+REVOKE SELECT (mfa_enabled) ON users FROM waqfak_app;
+CREATE OR REPLACE FUNCTION app_user_mfa(u uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT CASE WHEN app_is_system() OR u = app_current_user()
+                OR (app_is_staff() AND (app_holds('admin.users') OR app_holds('admin.roles') OR app_holds('admin.clients.edit')))
+              THEN (SELECT x.mfa_enabled FROM users x WHERE x.id = u) END
+$$;
+REVOKE ALL ON FUNCTION app_user_mfa(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_user_mfa(uuid) TO waqfak_app;
+
+-- ── Stage 11.2 (owner's order «خامسًا»/2, rest of R111-S-8): a stored version's key material follows its document ──
+-- The version rows (storage key, IV, authentication tag) are read only by whoever may read the document under the
+-- confidentiality gate the application applies (documents/core.ts canSeeDocumentSync): the owner; for a waqf document
+-- the permission of its confidentiality, held globally or in that waqf; for a request document without a waqf a party
+-- to the request (requester, assignee, admin.requests.all), never «secret". The system keeps its reads.
+CREATE OR REPLACE FUNCTION app_doc_perm(c text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE c WHEN 'internal' THEN 'documents.view' WHEN 'confidential' THEN 'documents.view_confidential' WHEN 'secret' THEN 'documents.view_secret' END
+$$;
+CREATE OR REPLACE FUNCTION app_can_see_document(doc uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT app_is_system() OR EXISTS (
+    SELECT 1 FROM documents d WHERE d.id = doc AND app_current_user() IS NOT NULL AND (
+      d.owner_user_id = app_current_user()
+      OR (d.waqf_id IS NOT NULL AND (app_holds(app_doc_perm(d.confidentiality::text)) OR app_member_holds(d.waqf_id, app_doc_perm(d.confidentiality::text))))
+      OR (d.waqf_id IS NULL AND d.request_id IS NOT NULL AND d.confidentiality::text <> 'secret' AND EXISTS (
+            SELECT 1 FROM service_requests r WHERE r.id = d.request_id
+               AND (r.requester_user_id = app_current_user() OR r.assigned_to_user_id = app_current_user() OR app_holds('admin.requests.all'))))))
+$$;
+REVOKE ALL ON FUNCTION app_can_see_document(uuid), app_doc_perm(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_can_see_document(uuid), app_doc_perm(text) TO waqfak_app;
+DROP POLICY IF EXISTS dv_clearance ON document_versions;
+CREATE POLICY dv_clearance ON document_versions AS RESTRICTIVE FOR SELECT TO waqfak_app USING (app_can_see_document(document_id));
+
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,
 -- and pg_temp — the caller's own temporary schema — is searched FIRST unless it is named. A definer function with

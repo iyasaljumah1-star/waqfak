@@ -96,11 +96,12 @@ export async function materializeAll(tx: Tx, actorId: string | null) {
 export async function dueInstallmentsSweep(tx: Tx) {
   const reqs = await tx.selectDistinct({ id: serviceRequests.id, waqfId: serviceRequests.waqfId, number: serviceRequests.number, assignedToUserId: serviceRequests.assignedToUserId, status: serviceRequests.status })
     .from(serviceRequests).innerJoin(paymentSchedule, eq(paymentSchedule.requestId, serviceRequests.id))
-    .where(inArray(serviceRequests.status, ["awaiting_client_approval", "completed"]));
+    // stage 11.2 (rest of R111-S-19): a request closed before the daily job ran was missed — «closed» follows completion
+    .where(inArray(serviceRequests.status, ["awaiting_client_approval", "completed", "closed"]));
   let tasksMade = 0;
   for (const r of reqs) {
     tasksMade += (await installmentsDueOn(tx, r, "delivery", null)).tasksMade;
-    if (r.status === "completed") tasksMade += (await installmentsDueOn(tx, r, "completion", null)).tasksMade;
+    if (r.status === "completed" || r.status === "closed") tasksMade += (await installmentsDueOn(tx, r, "completion", null)).tasksMade;
   }
   return { requests: reqs.length, tasksMade };
 }

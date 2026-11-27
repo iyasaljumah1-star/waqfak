@@ -1,7 +1,7 @@
 import {
   boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import { getTableColumns } from "drizzle-orm";
+import { getTableColumns, sql } from "drizzle-orm";
 import { createdAt, id, tracking, updatedAt } from "./_common";
 import { idType, membershipStatus, mfaType, otpPurpose, roleScope, userStatus } from "./enums";
 
@@ -208,6 +208,8 @@ export const breakGlassAccess = pgTable("break_glass_access", {
 const c = getTableColumns(users);
 export const userColumns = {
   id: c.id, fullName: c.fullName, isStaff: c.isStaff, status: c.status, locale: c.locale, numeralStyle: c.numeralStyle,
-  calendarPref: c.calendarPref, mfaEnabled: c.mfaEnabled, createdAt: c.createdAt, updatedAt: c.updatedAt, createdBy: c.createdBy, updatedBy: c.updatedBy,
+  // stage 11.2 (rest of R111-S-9): the second-factor state through the database's app_user_mfa() — the person, account
+  // administrators and the system read it; for anyone else it is NULL (the application role has no grant on the column)
+  calendarPref: c.calendarPref, mfaEnabled: sql<boolean | null>`app_user_mfa(${c.id})`.as("mfa_enabled"), createdAt: c.createdAt, updatedAt: c.updatedAt, createdBy: c.createdBy, updatedBy: c.updatedBy,
 };
-export type UserPublicRow = Pick<typeof users.$inferSelect, keyof typeof userColumns>;
+export type UserPublicRow = Omit<Pick<typeof users.$inferSelect, keyof typeof userColumns>, "mfaEnabled"> & { mfaEnabled: boolean | null };
