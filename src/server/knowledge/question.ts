@@ -32,7 +32,11 @@ export function matterOf(req: { details?: string | null; intake?: Record<string,
 
 /** The keys of a form's free-text fields (textareas) outside the applicant step: where the requester states the matter. */
 export function freeTextKeys(form: { steps: { key: string; fields: { key: string; type: string }[] }[] }): string[] {
-  return form.steps.filter((s) => s.key !== "applicant").flatMap((s) => s.fields.filter((f) => f.type === "textarea").map((f) => f.key));
+  // the service's own questions first, then the general notes, then corrections to the waqf's recorded data: the matter
+  // is bounded in length, and a correction must not push the requester's question out of it (review R112-F-9)
+  const rank = (k: string) => (k === "waqfData" ? 2 : k === "notes" ? 1 : 0);
+  return form.steps.filter((s) => s.key !== "applicant").map((s, i) => ({ s, i })).sort((a, b) => rank(a.s.key) - rank(b.s.key) || a.i - b.i)
+    .flatMap(({ s }) => s.fields.filter((f) => f.type === "textarea").map((f) => f.key));
 }
 
 /** The matter when the request has one, with the writer's own query; otherwise the service, section and instruction. */

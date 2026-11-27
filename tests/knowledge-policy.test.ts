@@ -249,6 +249,8 @@ describe("the matter of a form request (stage 11.2, engine path)", () => {
     const keys = freeTextKeys(formFor({ code: "C01", audiences: ["nazir"] }));
     expect(keys).toContain("goal");
     expect(keys).not.toContain("contactName");
+    // the service's own question comes before the corrections to the recorded data (review R112-F-9)
+    expect(keys.indexOf("goal")).toBeLessThan(keys.indexOf("dataCorrections"));
     const req = {
       details: "■ مقدم الطلب وصفته\nالاسم الكامل: ناظر تجريبي\nرقم الجوال: 0555002001\n■ التقييم الأساسي\nملاحظة إضافية (اختياري): التزامات الناظر في الإفصاح",
       intake: { answers: { goal: "التزامات الناظر في الإفصاح للهيئة عن أعمال النظارة", contactName: "ناظر تجريبي — عبدالله", contactPhone: "0555002001", focus: ["governance"] } },

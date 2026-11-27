@@ -48,12 +48,37 @@ describe("stage 11.2 — the leaning is split off before storing", () => {
     expect(pub.frame?.established.length).toBeGreaterThan(0);
     expect(pub.frame?.basis.length).toBe(d.frame?.basis.length);
     expect(pub.statements.map((s) => s.text)).toEqual(d.statements.map((s) => s.text));
-    expect(pub.statements.map((s) => s.conditions)).toEqual(d.statements.map((s) => s.conditions));
+    // the conditions are shown as text and kind; whether the engine found them met, and by which fact, is not
+    // (after the independent review R112-S-2 / R112-F-1: those, the markers and the relied-upon flag gave the leaning)
+    expect(pub.statements.map((s) => s.conditions.map((c) => [c.text, c.kind]))).toEqual(d.statements.map((s) => s.conditions.map((c) => [c.text, c.kind])));
+    expect(pub.statements.flatMap((s) => s.conditions).every((c) => c.status === "unknown" && !c.byFact)).toBe(true);
+    expect(pub.statements.every((s) => s.markers.length === 0)).toBe(true);
+    expect(pub.frame?.basis.some((b) => b.reliedUpon)).toBe(false);
+    expect(pub.frame?.changes).toEqual([]);
+    expect(pub.frame?.dependsOn.every((x) => x.status === "unknown" && !x.byFact)).toBe(true);
+    // the binding regulatory constraint stays in the public summary (R112-F-10)
+    expect(pub.regulatory?.combined.some((c) => /قيد نظامي ملزم/.test(c))).toBe(d.regulatory?.combined.some((c) => /قيد نظامي ملزم/.test(c)));
     const back = mergeDossier(pub, specialist);
     expect(back.weighing).toEqual(d.weighing);
     expect(back.statements.map((s) => s.polarity)).toEqual(d.statements.map((s) => s.polarity));
     expect(back.frame?.statusAr).toMatch(/غير معتمدة/);
+    expect(back.statements.map((s) => s.conditions)).toEqual(d.statements.map((s) => s.conditions));
+    expect(back.statements.map((s) => s.markers)).toEqual(d.statements.map((s) => s.markers));
+    expect(back.frame?.basis).toEqual(d.frame?.basis);
     expect(mergeDossier(pub, null)).toBe(pub);
+  });
+});
+
+describe("stage 11.2 — the public part does not tell whether there is a leaning (R112-S-2)", () => {
+  it("a dossier that needs facts and one with a leaning have the same public status", () => {
+    const d = dossier();
+    const issue = analyzeIssue(Q, [{ text: "منافع العقار قائمة", status: "established" }]);
+    const read = extractStatements(src("classical_fiqh", "A"), "ويجوز بيعه إذا تعطلت منافعه على الصحيح من المذهب.", { question: Q, facts: [], idPrefix: "ق1" });
+    const c = conservative(issue, read);
+    const other = { ...d, issue, statements: c.statements, comparison: c.comparison, weighing: c.weighing, frame: c.frame } as FiqhDossier;
+    expect(other.frame?.status).not.toBe(d.frame?.status);
+    const a = splitDossier(d).public.frame!, b = splitDossier(other).public.frame!;
+    expect([a.status, a.statusAr]).toEqual([b.status, b.statusAr]);
   });
 });
 

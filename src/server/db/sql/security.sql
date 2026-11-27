@@ -2806,6 +2806,184 @@ GRANT EXECUTE ON FUNCTION app_can_see_document(uuid), app_doc_perm(text) TO waqf
 DROP POLICY IF EXISTS dv_clearance ON document_versions;
 CREATE POLICY dv_clearance ON document_versions AS RESTRICTIVE FOR SELECT TO waqfak_app USING (app_can_see_document(document_id));
 
+-- ── Stage 11.2, after the two independent AI reviews of 79a3867 ──
+-- R112-S-2 / R112-F-1, F-11: the public dossier carries none of the readings the leaning can be worked back from, and
+-- only the keys it is made of (an allow-list, not a list of the leaning's fields).
+CREATE OR REPLACE FUNCTION fiqh_dossier_withheld() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF coalesce(jsonb_typeof(NEW.dossier -> 'weighing'), 'null') <> 'null'
+     OR coalesce(jsonb_typeof(NEW.dossier -> 'comparison'), 'null') <> 'null'
+     OR jsonb_path_exists(NEW.dossier, '$.statements[*] ? (@.polarity != "unknown" || @.effective != "unknown" || @.applies != "unknown")')
+     OR jsonb_path_exists(NEW.dossier, '$.statements[*].markers[*]')
+     OR jsonb_path_exists(NEW.dossier, '$.statements[*].conditions[*] ? (@.status != "unknown" || exists(@.byFact))')
+     OR jsonb_path_exists(NEW.dossier, '$.statements[*].conditions[*].parts[*] ? (@.status != "unknown" || exists(@.byFact))')
+     OR jsonb_path_exists(NEW.dossier, '$.regulatory.relation[*]')
+     OR jsonb_path_exists(NEW.dossier, '$.regulatory.items[*] ? (@.polarity != "unknown" || @.applies != "unknown")')
+     OR jsonb_path_exists(NEW.dossier, '$.regulatory.combined[*] ? (@ like_regex "ميل|المسار الفقهي|تعارض ظاهر")')
+     OR (NEW.dossier ? 'frame' AND (
+          coalesce(NEW.dossier #>> '{frame,status}', '') <> 'withheld'
+          OR jsonb_path_exists(NEW.dossier, '$.frame.changes[*]')
+          OR jsonb_path_exists(NEW.dossier, '$.frame.basis[*] ? (@.reliedUpon == true)')
+          OR jsonb_path_exists(NEW.dossier, '$.frame.dependsOn[*] ? (@.status != "unknown" || exists(@.byFact))')))
+     OR coalesce(NEW.dossier ->> 'leaningWithheld', '') <> 'true'
+     OR EXISTS (SELECT 1 FROM jsonb_object_keys(NEW.dossier) k WHERE k NOT IN
+          ('kind', 'engineVersion', 'stage', 'asOf', 'service', 'issue', 'sources', 'statements', 'comparison', 'weighing', 'regulatory', 'frame', 'standing', 'limits', 'leaningWithheld'))
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(NEW.dossier -> 'statements', '[]'::jsonb)) st, jsonb_object_keys(st) k WHERE k NOT IN
+          ('id', 'kind', 'rank', 'text', 'element', 'attributedTo', 'polarity', 'conditions', 'applies', 'effective', 'exceptionStructure', 'unclear', 'schoolHoldsContrary', 'otherSchool', 'source', 'markers'))
+     OR (NEW.dossier ? 'frame' AND EXISTS (SELECT 1 FROM jsonb_object_keys(NEW.dossier -> 'frame') k WHERE k NOT IN
+          ('version', 'status', 'statusAr', 'established', 'notEstablished', 'dependsOn', 'basis', 'changes', 'note'))) THEN
+    RAISE EXCEPTION 'fiqh_dossiers: a dossier is stored without the engine''s leaning (it goes to fiqh_leanings, for the sharia specialist)' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- R112-S-5: a leaning is stored only with its dossier, in the transaction that stored the dossier (the engine's or the
+-- research page's own write) — no staff session attaches a leaning to another dossier afterwards.
+CREATE OR REPLACE FUNCTION fiqh_leaning_with_dossier() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  -- written in this transaction (or one of its savepoints): stamped with this transaction's time, by a transaction id
+  -- not older than this one's
+  IF NOT EXISTS (SELECT 1 FROM fiqh_dossiers d WHERE d.id = NEW.dossier_id AND d.created_at = now()
+                  AND d.xmin::text::bigint >= xid(pg_current_xact_id())::text::bigint) THEN
+    RAISE EXCEPTION 'fiqh_leanings: a leaning is stored with its dossier, in the same transaction' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS fiqh_leaning_with_dossier ON fiqh_leanings;
+CREATE TRIGGER fiqh_leaning_with_dossier BEFORE INSERT ON fiqh_leanings FOR EACH ROW EXECUTE FUNCTION fiqh_leaning_with_dossier();
+REVOKE ALL ON FUNCTION fiqh_leaning_with_dossier() FROM PUBLIC;
+
+-- R112-S-9: the specialist reads the leaning from a session that passed the second factor
+DROP POLICY IF EXISTS fiqh_leaning_read ON fiqh_leanings;
+CREATE POLICY fiqh_leaning_read ON fiqh_leanings FOR SELECT TO waqfak_app USING (app_is_system() OR (app_holds('knowledge.review.sharia') AND app_bound_mfa()));
+
+-- R112-S-4, R112-S-12: a dossier made from a request is read by staff who may see that request (and by the sharia
+-- specialist); a dossier stored before the split (it still carries the leaning) by the specialist only
+DROP POLICY IF EXISTS fiqh_read ON fiqh_dossiers;
+CREATE POLICY fiqh_read ON fiqh_dossiers FOR SELECT TO waqfak_app USING (
+  app_is_system()
+  OR (app_holds('knowledge.review.sharia') AND app_bound_mfa())
+  OR (app_is_staff() AND coalesce(dossier ->> 'leaningWithheld', '') = 'true'
+      -- (a dossier split before the review's fixes still carries the readings the leaning can be worked back from)
+      AND NOT jsonb_path_exists(dossier, '$.statements[*].markers[*]') AND NOT jsonb_path_exists(dossier, '$.frame.basis[*] ? (@.reliedUpon == true)')
+      AND (request_id IS NULL OR app_can_see_request(request_id))));
+
+-- R112-S-3: an account's second-factor details only to whoever may see its second-factor state (app_user_mfa)
+CREATE OR REPLACE FUNCTION admin_mfa_state(target uuid)
+RETURNS TABLE (factor_id uuid, kind text, verified_at timestamptz, last_used_at timestamptz, codes_total integer, codes_used integer) LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF NOT (app_is_system() OR target = app_current_user()
+          OR (app_is_staff() AND app_bound_mfa() AND (app_holds('admin.users') OR app_holds('admin.roles') OR app_holds('admin.clients.edit')))) THEN
+    RAISE EXCEPTION 'account administrators only' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN QUERY SELECT f.id, f.type::text, f.verified_at, f.last_used_at,
+    (SELECT count(*)::int FROM recovery_codes c WHERE c.user_id = target), (SELECT count(*)::int FROM recovery_codes c WHERE c.user_id = target AND c.used_at IS NOT NULL)
+  FROM mfa_factors f WHERE f.user_id = target
+  UNION ALL SELECT NULL, NULL, NULL, NULL, (SELECT count(*)::int FROM recovery_codes c WHERE c.user_id = target), (SELECT count(*)::int FROM recovery_codes c WHERE c.user_id = target AND c.used_at IS NOT NULL)
+  WHERE NOT EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = target);
+END $$;
+REVOKE ALL ON FUNCTION admin_mfa_state(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_mfa_state(uuid) TO waqfak_app;
+
+-- R112-S-8: entries of sign-in and second-factor events without a waqf are read by those who hold the audit, not by
+-- every holder of global access
+DROP POLICY IF EXISTS audit_auth_events ON audit_logs;
+CREATE POLICY audit_auth_events ON audit_logs AS RESTRICTIVE FOR SELECT TO waqfak_app USING (
+  waqf_id IS NOT NULL OR NOT (action LIKE 'auth.%' OR action LIKE 'user.mfa%') OR app_is_system()
+  OR actor_user_id = app_current_user() OR (app_holds('admin.audit') AND app_bound_mfa()));
+
+-- R112-S-1 (High): emergency access — a request is the staff member's own, «requested», nothing decided; it is
+-- decided (approved, rejected, revoked) only by another person holding breakglass.approve with the second factor; its
+-- person, waqf and reason never change; and only a staff member's grant opens a waqf
+DROP POLICY IF EXISTS bga_insert_guard ON break_glass_access;
+CREATE POLICY bga_insert_guard ON break_glass_access AS RESTRICTIVE FOR INSERT TO waqfak_app WITH CHECK (
+  app_is_system() OR (user_id = app_current_user() AND app_is_staff() AND status = 'requested' AND approved_by IS NULL AND approved_at IS NULL AND expires_at IS NULL));
+DROP POLICY IF EXISTS bga_update_guard ON break_glass_access;
+CREATE POLICY bga_update_guard ON break_glass_access AS RESTRICTIVE FOR UPDATE TO waqfak_app
+  USING (app_is_system() OR (app_holds('breakglass.approve') AND app_bound_mfa() AND user_id <> app_current_user()))
+  WITH CHECK (app_is_system() OR (app_holds('breakglass.approve') AND app_bound_mfa() AND user_id <> app_current_user()));
+DROP POLICY IF EXISTS bga_delete_guard ON break_glass_access;
+CREATE POLICY bga_delete_guard ON break_glass_access AS RESTRICTIVE FOR DELETE TO waqfak_app USING (app_is_system());
+CREATE OR REPLACE FUNCTION bga_fixed() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.waqf_id IS DISTINCT FROM OLD.waqf_id OR NEW.reason IS DISTINCT FROM OLD.reason OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION 'break_glass_access: the person, waqf and reason of a request do not change' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
+       (OLD.status = 'requested' AND NEW.status IN ('approved', 'rejected')) OR (OLD.status = 'approved' AND NEW.status = 'revoked')) THEN
+    RAISE EXCEPTION 'break_glass_access: % → % is not a decision', OLD.status, NEW.status USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF NEW.status = OLD.status AND (NEW.expires_at IS DISTINCT FROM OLD.expires_at OR NEW.approved_by IS DISTINCT FROM OLD.approved_by) THEN
+    RAISE EXCEPTION 'break_glass_access: a decision is not changed (revoke it)' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF NEW.status = 'approved' AND (NEW.expires_at IS NULL OR NEW.expires_at > now() + interval '24 hours 5 minutes') THEN
+    RAISE EXCEPTION 'break_glass_access: emergency access is granted for 24 hours at most' USING ERRCODE = 'check_violation';
+  END IF;
+  IF session_user = 'waqfak_app' AND NEW.status IN ('approved', 'rejected') AND NEW.approved_by IS DISTINCT FROM app_current_user() THEN
+    RAISE EXCEPTION 'break_glass_access: a decision is recorded in its maker''s name' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS bga_fixed ON break_glass_access;
+CREATE TRIGGER bga_fixed BEFORE UPDATE ON break_glass_access FOR EACH ROW EXECUTE FUNCTION bga_fixed();
+CREATE OR REPLACE FUNCTION app_can_access_waqf(w uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT
+    w IS NULL
+    OR app_has_global_access()
+    OR EXISTS (
+      SELECT 1 FROM waqf_memberships m
+      WHERE m.waqf_id = w AND m.user_id = app_current_user() AND m.status = 'active'
+        AND (m.ends_at IS NULL OR m.ends_at > now())
+    )
+    OR EXISTS (
+      SELECT 1 FROM service_requests r
+      WHERE r.waqf_id = w AND r.assigned_to_user_id = app_current_user()
+        AND r.status NOT IN ('closed', 'cancelled', 'rejected')
+    )
+    OR EXISTS (
+      SELECT 1 FROM delegations d
+      WHERE d.waqf_id = w AND d.agent_user_id = app_current_user() AND d.status = 'active'
+        AND current_date BETWEEN d.valid_from AND d.valid_to
+    )
+    OR EXISTS (
+      SELECT 1 FROM break_glass_access b JOIN users u ON u.id = b.user_id AND u.is_staff
+      WHERE b.waqf_id = w AND b.user_id = app_current_user() AND b.status = 'approved' AND b.expires_at > now()
+        AND b.approved_by IS NOT NULL AND b.approved_by <> b.user_id
+    )
+$$;
+
+-- R112-S-6 / S-7: the document gate as the application applies it — a waqf document by the permission only (not by
+-- ownership); an agent within the agent role's ceiling; an unreleased deliverable hidden from all but staff and its
+-- owner; and the engine (the system login with its actor declared) reads the intake documents as before
+CREATE OR REPLACE FUNCTION app_waqf_doc_perm(w uuid, perm text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT app_current_user() IS NOT NULL AND (
+    EXISTS (SELECT 1 FROM waqf_memberships m JOIN roles r ON r.key = m.role_key JOIN role_permissions rp ON rp.role_id = r.id
+              JOIN permissions p ON p.id = rp.permission_id AND p.key = perm
+             WHERE m.waqf_id = w AND m.user_id = app_current_user() AND m.status = 'active' AND m.role_key <> 'agent' AND (m.ends_at IS NULL OR m.ends_at > now()))
+    OR (app_member_holds(w, perm) AND EXISTS (SELECT 1 FROM roles r JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
+                                              WHERE r.key = 'agent' AND p.key = perm))
+    OR (perm IN ('documents.view', 'documents.view_confidential') AND app_is_staff() AND (
+          app_has_global_access()
+          OR EXISTS (SELECT 1 FROM service_requests r WHERE r.waqf_id = w AND r.assigned_to_user_id = app_current_user()
+                      AND r.status NOT IN ('closed', 'cancelled', 'rejected'))))
+    OR (perm = 'documents.view' AND app_is_staff() AND (
+          (app_holds('admin.waqfs.edit') AND EXISTS (SELECT 1 FROM waqfs x WHERE x.id = w AND x.status::text <> 'ended'))
+          OR EXISTS (SELECT 1 FROM break_glass_access g WHERE g.waqf_id = w AND g.user_id = app_current_user() AND g.status = 'approved' AND g.expires_at >= now()
+                      AND g.approved_by IS NOT NULL AND g.approved_by <> g.user_id))))
+$$;
+CREATE OR REPLACE FUNCTION app_can_see_document(doc uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT session_user NOT IN ('waqfak_app', 'waqfak_auth') OR EXISTS (
+    SELECT 1 FROM documents d WHERE d.id = doc AND app_current_user() IS NOT NULL
+      AND NOT (d.doc_type = 'deliverable' AND d.request_id IS NOT NULL AND d.approval_status::text = 'in_review' AND NOT app_is_staff() AND d.owner_user_id IS DISTINCT FROM app_current_user())
+      AND (
+        (d.waqf_id IS NOT NULL AND app_waqf_doc_perm(d.waqf_id, app_doc_perm(d.confidentiality::text)))
+        OR (d.waqf_id IS NULL AND d.owner_user_id = app_current_user())
+        OR (d.waqf_id IS NULL AND d.request_id IS NOT NULL AND d.confidentiality::text <> 'secret' AND EXISTS (
+              SELECT 1 FROM service_requests r WHERE r.id = d.request_id
+                 AND (r.requester_user_id = app_current_user() OR r.assigned_to_user_id = app_current_user() OR app_holds('admin.requests.all'))))))
+$$;
+
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,
 -- and pg_temp — the caller's own temporary schema — is searched FIRST unless it is named. A definer function with

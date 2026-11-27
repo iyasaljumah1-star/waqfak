@@ -72,10 +72,12 @@ export const dossierSha256 = (d: FiqhDossier) => sha256(JSON.stringify(canonical
 
 /** Stores a dossier (append-only) for the sharia reviewer's queue. Returns its id and content hash. */
 export async function saveDossier(tx: Tx, d: FiqhDossier, o: { createdBy: string | null; requestId?: string | null; outputId?: string | null; reviewRole?: "sharia" | "legal" | "accounting" | "data" | "investment" }) {
-  // the review names the whole dossier, the leaning included (the specialist reviews both parts)
-  const hash = dossierSha256(d);
-  // stage 11.2: the leaning goes apart, for the sharia specialist only (visibility.ts; the database enforces both)
-  const parts = splitDossier(d);
+  // stage 11.2: the leaning goes apart, for the sharia specialist only (visibility.ts; the database enforces both).
+  // The row every staff member reads carries the fingerprint of its own (public) part: a fingerprint of the whole
+  // dossier there would confirm any guessed leaning (independent review R112-S-2). The whole dossier's fingerprint is
+  // kept with the specialist's part; a review names the stored row, and the specialist's part is bound to that row.
+  const parts = splitDossier(d, dossierSha256(d));
+  const hash = dossierSha256(parts.public);
   const [row] = await tx.insert(fiqhDossiers).values({
     question: d.issue.question, facts: d.issue.facts, dossier: parts.public as unknown as Record<string, unknown>, sha256: hash, stage: d.stage,
     reviewRole: o.reviewRole ?? "sharia", serviceCode: d.service === "*" ? null : d.service, requestId: o.requestId ?? null, outputId: o.outputId ?? null,

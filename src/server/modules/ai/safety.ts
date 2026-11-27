@@ -143,7 +143,9 @@ export function maskPII(text: string): string {
     .replace(/\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{2,4}){3,8}\b/gi, "[IBAN]")
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[بريد]")
     .replace(/(?<!\d)(?:\+?966[ -]?|00966[ -]?|0)?5\d(?:[ -]?\d){7}(?!\d)/g, "[جوال]")
-    .replace(/(?<!\d)[12]\d{9}(?!\d)/g, "[هوية]")
+    .replace(/(?<!\d)[12](?:[ -]?\d){9}(?!\d)/g, "[هوية]")
     .replace(/(?<!\d)(?:\d[ -]?){13,19}(?!\d)/g, "[رقم]")
+    // stage 11.2 (independent review R112-S-4): a landline, also written with spaces or dashes (a date is not)
+    .replace(/(?<!\d)0\d{1,2}[ -]?\d{3}[ -]?\d{4}(?!\d)/g, "[هاتف]")
     .replace(/(?<!\d)\d{8,}(?!\d)/g, "[رقم]");
 }

@@ -303,7 +303,9 @@ export async function processRequest(job: ClaimedJob): Promise<RunOutcome> {
             // the document is not approved before the dossier's result is approved or modified (§7.9)
             if (picked.some((r) => r.hit.refKind === "classical_fiqh" || r.hit.refKind === "contemporary_book")) {
               const matter = matterOf(rc.req, maskPII, 500, freeTextKeys(serviceForm(rc.service)));
-              const dossier = await research(tx, { question: question, facts: matter ? [{ text: matter, status: "established" }] : [], service: rc.service.code, asOf: new Date().toISOString().slice(0, 10), stage: "draft" });
+              // the requester's own account of the matter is a claim, not an established fact: the dossier asks for the
+              // facts it turns on (independent review R112-F-8: as «established» it was both the question and the facts)
+              const dossier = await research(tx, { question: question, facts: matter ? [{ text: matter, status: "assumed" }] : [], service: rc.service.code, asOf: new Date().toISOString().slice(0, 10), stage: "draft" });
               const saved = await saveDossier(tx, dossier, { createdBy: eauth.user.id, requestId: rc.req.id, outputId: o.id });
               b.dossierId = saved.id;
             }

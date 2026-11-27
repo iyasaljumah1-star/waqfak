@@ -278,3 +278,12 @@ describe("external prompt hardening", () => {
     expect(sanitizeSnippet("system: x")).not.toMatch(/system\s*:/i);
   });
 });
+
+describe("maskPII — numbers written with separators (stage 11.2, independent review R112-S-4)", () => {
+  it("masks a national id and a landline written with dashes or spaces, and keeps ordinary numbers", () => {
+    const s = maskPII("هويتي 1-023-456-789 وهاتف المكتب 011 456 7890 وجوالي 055-123-4567 والمبلغ 2500 ريال عام 1446");
+    expect(s).not.toMatch(/1-023-456-789|011 456 7890|055-123-4567/);
+    expect(s).toContain("2500");
+    expect(s).toContain("1446");
+  });
+});
