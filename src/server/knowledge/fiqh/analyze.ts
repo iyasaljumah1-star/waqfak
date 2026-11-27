@@ -32,7 +32,7 @@ export const bare = (s: string) => s.replace(/[ً-ٰٟـ]/g, "").replace(/[إأ�
  * of a permission. `affirm` predicates state the concept; `deny` predicates state its contrary (the benefits disrupted).
  */
 type Concept = { key: string; label: string; affirm: RegExp; deny?: RegExp };
-const CONCEPTS: Concept[] = [
+export const CONCEPTS: Concept[] = [
   { key: "benefit", label: "قيام منافع العين", affirm: /منافع[ء-ي]*(?:\s+[ء-ي]+){0,2}\s+(?:قائم|باقي|مستمر)|قيام (?:ال)?منافع|ينتفع|انتفاع|يُنتفع|منتفع/, deny: /تعطل|تتعطل|خرب|خراب|تعذر|تهدم|انهدم/ },
   { key: "maslaha", label: "المصلحة أو الحاجة", affirm: /مصلح|اصلح|حاج/ },
   // the root ش-ر-ط in its forms («شرط», «شروط», «اشترط», «يشترطه», «اشتراط») and «نص الواقف» (round 8, B5)

@@ -18,7 +18,7 @@
  * established or not mentioned, the facts the ruling depends on, the texts relied upon with their author, book and
  * school, and whether the result is preliminary (always: a specialist reviews it) or needs the facts completed.
  */
-import { bare as bareAr, compare, evaluate, polaritiesIn, weigh } from "./analyze";
+import { bare as bareAr, compare, CONCEPTS, evaluate, polaritiesIn, weigh } from "./analyze";
 
 /**
  * The spelling every pattern below is written in: analyze.ts bare() (no diacritics, one alif, «ى» as «ي») and «ة» as
@@ -70,6 +70,13 @@ const QUESTION = /^(?:[وف])?ا(?:[وف])?(?:يجوز|يصح|يلزم|يجب|ت
 /** Another school named anywhere in the statement (bare spelling). «مالك» only as the imam, never as an owner. */
 const OTHER_SCHOOL_ANY =
   /(?:^|\s)(?:و|ف)?(?:ال)?(?:شافعي|شافعيه|حنفي|حنفيه|احناف|مالكي|مالكيه|ظاهري|ظاهريه|اماميه|جعفريه|زيديه|اباضيه|جمهور|الجمهور)(?=\s|$|[،.:])|اصحاب (?:الشافعي|ابي حنيفه|مالك)|(?:ابو|ابي|ابا) حنيفه|(?:الامام|قال|مذهب|عند|قول) مالك(?=\s|$|[،.:])|(?:^|\s)عندهم(?=\s|$|[،.:])|(?:^|\s)(?:الثوري|الاوزاعي|داود الظاهري|ابن حزم|النووي|الرافعي|الغزالي|الجويني|الماوردي|ابن عابدين|الكاساني|السرخسي|المرغيناني|صاحب الهدايه|ابن نجيم|الحطاب|الدسوقي|الخرشي|خليل|ابن رشد|القرافي|الشربيني|الرملي|ابن حجر الهيتمي)(?=\s|$|[،.:])|(?:^|\s)(?:في|كتاب)\s+(?:المنهاج|الهدايه|المدونه|الام|المجموع|روضه الطالبين|البحر الرائق|رد المحتار|مختصر خليل|بدائع الصنائع|المبسوط|نهايه المحتاج|مغني المحتاج|تحفه المحتاج)(?=\s|$|[،.:])/;
+/** The speaker or book a statement reports («قال X:»، «وفي X:»، «وعند X»), or null when it reports none. */
+function reportedSpeaker(t: string): string | null {
+  const m = t.match(/(?:^|[\s.،])(?:و|ف)?(?:قال|ذكر|نقل|حكي|روي|اختار)\s+([^:：،.]{2,40}?)\s*[:：]/) ?? t.match(/(?:^|[\s.،])(?:و|ف)?في\s+([^:：،.]{2,40}?)\s*[:：]/) ?? t.match(/(?:^|[\s.])(?:و|ف)?عند\s+((?:[ء-ي]+\s+){0,3}?[ء-ي]+)\s+(?:لا\s+)?(?:يجوز|يصح|يحل|يحرم|يمنع|يباع|يجب)(?=\s|$)/);
+  return m ? m[1]!.trim() : null;
+}
+/** A speaker named as of the school: the imam, the school, its people, or the book's own words. */
+const HANBALI_SPEAKER = /(?:^|\s)(?:الامام\s+)?احمد(?:\s|$)|الحنابل|اصحابنا|(?:^|\s)(?:ال)?اصحاب$|(?:^|\s)جمهور الاصحاب$|المذهب الحنبلي|مذهب احمد|(?:^|\s)المصنف$|(?:^|\s)المؤلف$|(?:^|\s)الشيخ$/;
 const HANBALI_NAMED = /عند (?:ال)?حنابل[هة]|عند اصحابنا|عندنا|مذهب احمد|المذهب الحنبلي|عند الامام احمد|الحنابله/;
 
 const NEGATED = /(?:^|\s)(?:لا|لم|لن|ليس|ليست|غير|عدم|بلا|بدون|دون|ما)(?:\s|$)/;
@@ -96,6 +103,12 @@ export type School = "hanbali" | "other" | "unknown";
 export function schoolOf(s: Statement): School {
   const t = bare(s.text);
   if (s.otherSchool || OTHER_SCHOOL_ANY.test(t)) return HANBALI_NAMED.test(t) && !OTHER_SCHOOL_ANY.test(t.replace(HANBALI_NAMED, "")) ? "hanbali" : "other";
+  // stage 11.2 (R2, attribution — the probes' largest class): words reported from a named speaker or book («قال
+  // فلان:»، «وفي كتاب كذا:»، «وعند فلان») are that speaker's. They are the school's only when the speaker is named as
+  // of the school; any other name — a list of foreign names can never be complete — leaves the school unknown, and an
+  // unknown school is never relied upon. The default is reversed: unknown unless identified, not Hanbali unless listed.
+  const speaker = reportedSpeaker(t);
+  if (speaker !== null && !HANBALI_SPEAKER.test(speaker)) return "unknown";
   // the school's books (the knowledge base holds the Hanbali books under «classical_fiqh»); a contemporary author's
   // words are the author's: the school only when they name it
   if (s.source.refKind === "classical_fiqh") return "hanbali";
@@ -134,7 +147,7 @@ export const FRAME_NOTE =
 export const STATUS_AR: Record<FactsFrame["status"], string> = {
   needs_facts: "يحتاج استكمال الوقائع",
   no_result: "لا يُستخلص حكم من النصوص على هذه الوقائع — يحتاج مراجعة مختص",
-  preliminary: "نتيجة أولية غير معتمدة — تحتاج مراجعة المختص الشرعي",
+  preliminary: "نتيجة أولية — تحتاج مراجعة مختص",
   withheld: "عُرضت الوقائع والنصوص وقيودها — الميل الأولي لا يظهر إلا للمختص الشرعي",
 };
 
@@ -207,6 +220,28 @@ export function conservative(issue: Issue, statements: Statement[]): Result {
         changes.push(`${s.id}: الحكم من صيغة مشتقة لا يُقرأ متعلقها`);
       }
     }
+    // 3c. stage 11.2 (R1, conditions and exceptions — the probes' second class): the text names a fact the ruling turns
+    // on (one of the issue's factors, by the engine's own concept of it) outside what was read as a condition or an
+    // exception — «عقيب تعطل منافعه»، «مشروط بتعطل منافعه»، «ويستثنى المسجد». However the text ties its ruling to that
+    // fact, the tie was not read: the ruling is not applied to the facts. Not a list of words: any wording.
+    if (s.polarity !== "unknown" && !s.unclear) {
+      // what the text says of a factor that it does NOT require («بلا إذن حاكم»، «من غير إذن») and a concession («ولو…»)
+      // are read by the analysis; a factor already present in a read condition or exception is read
+      const residual = t.replace(/(?:^|\s)ولو\s[^،.]*/g, " ").replace(/(?:^|\s)(?:بلا|بغير|بدون|من\s+غير|من\s+دون|دون)\s+(?:[ء-ي]+\s+){0,1}[ء-ي]+/g, " ");
+      const read = (k: (typeof CONCEPTS)[number]) => s.conditions.some((c) => k.affirm.test(bare(c.text)) || !!k.deny?.test(bare(c.text)));
+      const named = issue.factors.map((f) => CONCEPTS.find((k) => k.key === f.key)).filter((k): k is NonNullable<typeof k> => !!k)
+        .find((k) => (k.affirm.test(residual) || !!k.deny?.test(residual)) && !read(k));
+      if (named) {
+        s = { ...s, effective: "unknown", applies: "unknown", unclear: `النص يذكر «${named.label}» في غير صيغة قيد أو استثناء يقرؤها التحليل: صلته بالحكم غير مقروءة، فلا يُطبق الحكم على الوقائع (معالجة تحفظية)` };
+        changes.push(`${s.id}: يذكر «${named.label}» خارج القيود المقروءة`);
+      }
+    }
+    // 3d. stage 11.2 (R1): a condition read as one that names two of the facts («إذا تعطلت منافعه لا المسجد»): how the
+    // two combine is not read — the condition is neither met nor unmet
+    for (const c of s.conditions) {
+      const n = issue.factors.map((f) => CONCEPTS.find((k) => k.key === f.key)).filter((k) => !!k && (k.affirm.test(bare(c.text).replace(/(?:^|\s)ولو\s[^،.]*/g, " ")) || !!k.deny?.test(bare(c.text).replace(/(?:^|\s)ولو\s[^،.]*/g, " ")))).length;
+      if (n > 1 && c.status !== "unknown") { c.status = "unknown"; s = { ...s, ...evaluate(s.polarity, s.conditions, s.exceptionStructure) }; changes.push(`${s.id}: قيد يجمع واقعتين لا تُقرأ صلتهما`); }
+    }
     // 4. a condition matched to a fact that is not plain: unknown, neither met nor unmet
     let touched = false;
     for (const c of s.conditions) {
@@ -232,7 +267,27 @@ export function conservative(issue: Issue, statements: Statement[]): Result {
     for (const s of same) if (s.rank === "other" && !s.schoolHoldsContrary) { s.rank = "unverified"; changes.push(`${s.id}: لم يعد «خلاف المعتمد» بعد استبعاد ما ظُن معتمدًا`); }
   }
   // FR11-4: an essential factor the issue took as given from a fact that is not plain is missing, not given
-  const issue2: Issue = { ...issue, factors: issue.factors.map((f) => ((f.status === "given" && f.by && hedged.get(f.by)) || f.status === "assumed" ? { ...f, status: "missing" as const } : f)) };
+  // stage 11.2 (R3, facts — the probes' third class): a fact gives an essential factor only when it asserts it — the
+  // sentence begins with the fact itself (its subject or its predicate), with no frame before it (a report, a claim, a
+  // supposition, a likelihood: «تشير التقارير إلى…»، «بافتراض أن…»، «يقول الناظر إن…») and no condition or source
+  // after it («إن ثبت…»، «وفق رواية…»، «حسب الظاهر»). Structural: whatever the framing words are.
+  const framed = (f: Issue["factors"][number]) => {
+    if (f.status !== "given" || !f.by || !f.essential) return false;
+    const k = CONCEPTS.find((c) => c.key === f.key);
+    const t0 = bare(f.by);
+    const m = k ? (t0.match(k.deny ?? /$^/) ?? t0.match(k.affirm)) : null;
+    if (!m) return false;
+    // the act asked about may be the sentence's subject («الاستدانة لمصلحة…»): the question's own words are not a frame
+    const core = (w: string) => w.replace(/^(?:ت|ي|ن|ا){1,2}(?=[ء-ي]{3})/, "").replace(/(?:ت|ه|ها|ون|ين|ات)$/, "");
+    const askedCore = asked.map(core);
+    // the words before it, whole (the stemmer takes a root letter «ف» for the conjunction: «فرض» → «رض»)
+    const neutral = (w: string) => [w, stem(w), w.replace(/^(?:ل|ب|و)/, ""), w.replace(/^ال/, ""), stem(w.replace(/^(?:ل|ب)/, ""))].some((x) => FILLER.has(x) || NEG_WORDS.has(x))
+      || askedCore.some((x) => x === core(stem(w)) || (x.length >= 3 && core(stem(w)).length >= 3 && (x.startsWith(core(stem(w))) || core(stem(w)).startsWith(x))));
+    const before = t0.slice(0, m.index).split(/[^ء-ي]+/).filter((w) => w.length >= 2 && !neutral(w));
+    const after = t0.slice((m.index ?? 0) + m[0].length);
+    return before.length > 0 || /(?:^|\s)(?:ان|اذا|لو|متي|حسب|بحسب|وفق|وفقا|علي حسب|فيما|كما)(?:\s|$)/.test(after);
+  };
+  const issue2: Issue = { ...issue, factors: issue.factors.map((f) => ((f.status === "given" && f.by && hedged.get(f.by)) || f.status === "assumed" || framed(f) ? { ...f, status: "missing" as const } : f)) };
   const newlyMissing = issue2.factors.filter((f, i) => f.essential && f.status === "missing" && issue.factors[i]!.status !== "missing").map((f) => f.question);
   if (newlyMissing.length) { issue2.missing = [...new Set([...issue.missing, ...newlyMissing])]; changes.push(`واقعة جوهرية مأخوذة من صيغة غير صريحة: ${newlyMissing.join("؛ ")}`); }
   issue = issue2;
