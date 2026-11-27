@@ -169,6 +169,13 @@
       "when": 1794607442107,
       "tag": "0023_doc_enc_scheme",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795812602947,
+      "tag": "0024_fiqh_leanings",
+      "breakpoints": true
     }
   ]
 }

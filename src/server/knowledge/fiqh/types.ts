@@ -209,6 +209,12 @@ export type FiqhDossier = {
   weighing: Weighing | null;
   regulatory: RegulatoryTrack | null;
   /**
+   * Stage 11.2 (owner's decision): the dossier as stored for everyone is without the engine's leaning — no weighing, no
+   * comparison, no reading of a text's ruling, no relation to the leaning. Those are in fiqh_leanings, readable by the
+   * sharia specialist only (knowledge/fiqh/visibility.ts).
+   */
+  leaningWithheld?: boolean;
+  /**
    * Stage 11 (conservative abstention, conservative.ts): the facts established and not, what the ruling depends on, the
    * texts relied upon with their author and school, and the result's standing. Absent on dossiers made before it.
    */

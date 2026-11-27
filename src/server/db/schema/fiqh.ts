@@ -35,6 +35,18 @@ export const fiqhDossiers = pgTable("fiqh_dossiers", {
   check("fqd_role_ck", sql`${t.reviewRole} in ('sharia', 'accounting', 'legal', 'data', 'investment')`),
 ]);
 
+/**
+ * Stage 11.2 (owner's decision of 2026-11-27): the engine's leaning on a dossier — the weighing, the comparison of
+ * positions, the reading of each text's ruling and the regulatory relation to the leaning — kept apart from the dossier
+ * that everyone with the queue reads. The database shows a row only to the system and to a holder of
+ * «knowledge.review.sharia»; append-only (security.sql). An unapproved result until a specialist's review.
+ */
+export const fiqhLeanings = pgTable("fiqh_leanings", {
+  dossierId: uuid().primaryKey().references(() => fiqhDossiers.id),
+  part: jsonb().notNull(),
+  createdAt: createdAt(),
+});
+
 export const fiqhReviews = pgTable("fiqh_reviews", {
   id: id(),
   dossierId: uuid().notNull().references(() => fiqhDossiers.id),

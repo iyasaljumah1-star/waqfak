@@ -68,7 +68,7 @@ export async function startFiqhResearch(_: ActionState, fd: FormData): Promise<A
     const facts = p.data.facts.split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => /^مفترض\s*:/.test(l) ? { text: maskPII(l.replace(/^مفترض\s*:\s*/, "")), status: "assumed" as const } : { text: maskPII(l), status: "established" as const });
     const d = await research(tx, { question: maskPII(p.data.question), facts, asOf: new Date().toISOString().slice(0, 10), stage: p.data.stage });
     const saved = await saveDossier(tx, d, { createdBy: auth.user.id });
-    await audit(tx, { actorUserId: auth.user.id, action: "knowledge.fiqh.research", entityType: "fiqh_dossier", entityId: saved.id, ip, userAgent, after: { stage: d.stage, sources: d.sources.length, statements: d.statements.length, weighing: d.weighing?.status ?? null } });
+    await audit(tx, { actorUserId: auth.user.id, action: "knowledge.fiqh.research", entityType: "fiqh_dossier", entityId: saved.id, ip, userAgent, after: { stage: d.stage, sources: d.sources.length, statements: d.statements.length, leaning: "withheld" } }); // stage 11.2: the audit trail does not carry the leaning either
     return { ok: true, message: `أُعدّ الملف البحثي (${d.sources.length} نصًا، ${d.statements.length} قولًا) وأُدرج في قائمة المراجعة الشرعية. رقمه ${saved.id.slice(0, 8)}.` };
   }, "/admin/knowledge/fiqh");
 }

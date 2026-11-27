@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
-import { fiqhDossiers, users } from "@/server/db/schema";
+import { fiqhDossiers, fiqhLeanings, users } from "@/server/db/schema";
 import { read } from "@/server/modules/_shared";
 import { requireAdmin } from "@/server/modules/admin/guard";
 import { authorisedFiqhReviews, FIQH_DECISION_AR, passageStanding, REVIEW_ROLE_AR, type FiqhDecision } from "@/server/knowledge/review";
 import { EXCEPTION_AR, KIND_AR, POLARITY_AR, RANK_AR, REG_STANDING_AR, STAGE_AR, type FiqhDossier, type Statement } from "@/server/knowledge/fiqh/types";
 import type { ReviewRole } from "@/server/knowledge/policy";
+import { mergeDossier, type SpecialistPart } from "@/server/knowledge/fiqh/visibility";
 import { recordFiqhDecision } from "@/server/modules/admin/knowledge/actions";
 import { Badge, PageHeader, Panel } from "@/components/ui";
 import { Select, Textarea } from "@/components/ui/form";
@@ -32,7 +33,7 @@ function Element({ kind, children }: { kind: "quote" | "author" | "engine"; chil
   );
 }
 
-function StatementView({ s, standing }: { s: Statement; standing: string }) {
+function StatementView({ s, standing, withheld }: { s: Statement; standing: string; withheld: boolean }) {
   return (
     <li className="space-y-2 px-4 py-3 md:px-5">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -46,7 +47,9 @@ function StatementView({ s, standing }: { s: Statement; standing: string }) {
       {s.source.flags.length ? <p className="text-[12.5px] text-warn">{s.source.flags.join("؛ ")}</p> : null}
       <Element kind={s.element}><p className="whitespace-pre-wrap">{s.text}</p></Element>
       <Element kind="engine">
-        <p>الحكم في النص: {POLARITY_AR[s.polarity]}{s.effective !== s.polarity ? ` — وعلى هذه الوقائع: ${POLARITY_AR[s.effective]} (بالاستثناء)` : ""}. {APPLIES_AR[s.applies]}.</p>
+        {withheld
+          ? <p className="text-[13px] text-muted">قراءة المحرك لحكم النص وانطباقه لا تظهر إلا للمختص الشرعي.</p>
+          : <p>الحكم في النص (قراءة غير معتمدة): {POLARITY_AR[s.polarity]}{s.effective !== s.polarity ? ` — وعلى هذه الوقائع: ${POLARITY_AR[s.effective]} (بالاستثناء)` : ""}. {APPLIES_AR[s.applies]}.</p>}
         {s.conditions.length ? <ul className="list-disc ps-5">{s.conditions.map((c, i) => <li key={i}>{c.kind === "exception" ? "استثناء" : "قيد"}: «{c.text}» — {COND_AR[c.status]}{c.byFact ? ` («${c.byFact}»)` : ""}{c.parts?.length ? ` — أجزاؤه (${c.join === "and" ? "لا بد منها كلها" : "يكفي أحدها"}): ${c.parts.map((x) => `«${x.text}» ${COND_AR[x.status]}`).join("، ")}` : ""}</li>)}</ul> : null}
         {s.exceptionStructure && s.exceptionStructure !== "none" ? <p className="text-[13px]">بنية الاستثناء: {EXCEPTION_AR[s.exceptionStructure]}</p> : null}
         {s.unclear ? <p className="text-[13px] text-warn">لم يُستخرج حكم: {s.unclear}</p> : null}
@@ -63,7 +66,11 @@ export default async function FiqhDossierPage({ params }: { params: Promise<{ id
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const row = await read(auth, async (tx) => (await tx.select().from(fiqhDossiers).where(eq(fiqhDossiers.id, id)).limit(1))[0]);
   if (!row) notFound();
-  const d = row.dossier as unknown as FiqhDossier;
+  // stage 11.2: the leaning is read from fiqh_leanings, which the database shows to the sharia specialist only — for
+  // anyone else the query returns no row and the page shows the dossier without it
+  const part = await read(auth, async (tx) => (await tx.select({ part: fiqhLeanings.part }).from(fiqhLeanings).where(eq(fiqhLeanings.dossierId, id)).limit(1))[0]?.part ?? null);
+  const d = mergeDossier(row.dossier as unknown as FiqhDossier, part as SpecialistPart | null);
+  const withheld = d.leaningWithheld !== false;
   const [reviews, standing] = await Promise.all([
     read(auth, (tx) => authorisedFiqhReviews(tx, [id])),
     read(auth, (tx) => passageStanding(tx, d.sources.map((s) => s.chunkId))),
@@ -85,6 +92,16 @@ export default async function FiqhDossierPage({ params }: { params: Promise<{ id
         <p>المرحلة: {STAGE_AR[d.stage]} · يقرره: {REVIEW_ROLE_AR[role]} · {latest ? `آخر قرار: «${FIQH_DECISION_AR[latest.decision as FiqhDecision]}» من ${nameOf(latest.reviewerUserId)} في ${latest.at.toISOString().slice(0, 16).replace("T", " ")}` : "لم يراجعه مراجع بعد"}</p>
         {latest && (latest.decision === "approved" || latest.decision === "modified") ? <Badge tone="ok">{STAGE_AR.final}</Badge> : <Badge tone="warn">توصية بحثية غير معتمدة</Badge>}
       </Panel>
+
+      {withheld ? (
+        <Panel title="الميل الفقهي الأولي">
+          <p className="text-[14px]">لا يظهر الميل الأولي ولا قراءة المحرك لأحكام النصوص إلا للمختص الشرعي (قرار المالك في المرحلة 11.2). المعروض هنا: الوقائع ومواضعها، وما لم يثبت، والنصوص ونسبتها، والقيود والاستثناءات.</p>
+        </Panel>
+      ) : (
+        <Panel title="تنبيه للمختص الشرعي">
+          <p className="text-[14px] text-warn">ما يلي من ميل وقراءات نتيجة آلية غير معتمدة، وتحتاج إلى مراجعتك. لا تُعد المراجعة الآلية ولا نجاح الاختبارات بديلًا عن اعتمادك.</p>
+        </Panel>
+      )}
 
       {d.frame ? (
         <Panel title={`النتيجة: ${d.frame.statusAr}`}>
@@ -143,7 +160,7 @@ export default async function FiqhDossierPage({ params }: { params: Promise<{ id
 
       {d.statements.length ? (
         <Panel title={`الأقوال المستخرجة (${d.statements.length})`} tight>
-          <ul className="divide-y divide-line">{d.statements.map((s) => <StatementView key={s.id} s={s} standing={standing.get(s.source.chunkId) ?? "unreviewed"} />)}</ul>
+          <ul className="divide-y divide-line">{d.statements.map((s) => <StatementView key={s.id} s={s} withheld={withheld} standing={standing.get(s.source.chunkId) ?? "unreviewed"} />)}</ul>
         </Panel>
       ) : null}
 
@@ -159,7 +176,7 @@ export default async function FiqhDossierPage({ params }: { params: Promise<{ id
       ) : null}
 
       {w ? (
-        <Panel title="الترجيح المبدئي">
+        <Panel title="الترجيح المبدئي — نتيجة غير معتمدة تحتاج مراجعة المختص الشرعي">
           <Element kind="engine">
             {w.status === "weighed" ? (
               <>
@@ -190,7 +207,7 @@ export default async function FiqhDossierPage({ params }: { params: Promise<{ id
               <ul className="list-disc ps-5">
                 {d.regulatory.items.map((i) => {
                   const rel = d.regulatory!.relation.find((r) => r.statementId === i.statementId);
-                  return <li key={i.statementId}>{i.statementId} — {REG_STANDING_AR[i.standing]}: {i.title} — {i.locator} — {POLARITY_AR[i.polarity]}{rel ? ` — ${rel.note}` : ""}</li>;
+                  return <li key={i.statementId}>{i.statementId} — {REG_STANDING_AR[i.standing]}: {i.title} — {i.locator}{withheld ? "" : ` — ${POLARITY_AR[i.polarity]}`}{rel ? ` — ${rel.note}` : ""}</li>;
                 })}
               </ul>
             ) : null}

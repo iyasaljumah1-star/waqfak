@@ -34,8 +34,10 @@ const U = {
   mlro: "00000000-0000-4000-8000-0000000e0a06", // holds mlro, second factor
   sysadmin: "00000000-0000-4000-8000-0000000e0a07", // stage 11.1: system_admin (not super_admin), second factor
   employee: "00000000-0000-4000-8000-0000000e0a08", // stage 11.1: employee, no admin.pii.view, second factor
+  sharia: "00000000-0000-4000-8000-0000000e0a09", // stage 11.2: reviewer_sharia (the specialist), second factor
 };
 // stage 11.1: a request of the nazir of WAQF_B with an open data item (S11-7)
+const DOSSIER = "00000000-0000-4000-8000-0000000e0f01"; // stage 11.2: a dossier and its leaning (synthetic)
 const REQ = { b: "00000000-0000-4000-8000-0000000e0e01", item: "00000000-0000-4000-8000-0000000e0e02" };
 const W = { a: "00000000-0000-4000-8000-0000000e0b01", b: "00000000-0000-4000-8000-0000000e0b02", empty: "00000000-0000-4000-8000-0000000e0b03", reg: "00000000-0000-4000-8000-0000000e0b04", draft: "00000000-0000-4000-8000-0000000e0b05" };
 const INV = { client: "00000000-0000-4000-8000-0000000e0d01", other: "00000000-0000-4000-8000-0000000e0d02" };
@@ -51,11 +53,11 @@ async function fixtures(db: string) {
       [U.admin, "0500e0a001", "مدير اختبار", true], [U.adminNoMfa, "0500e0a002", "مدير اختبار بلا عامل ثانٍ", true],
       [U.client, "0500e0a003", "عميل اختبار", false], [U.other, "0500e0a004", "عميل اختبار آخر", false],
       [U.victim, "0500e0a005", "شخص اختبار", false], [U.mlro, "0500e0a006", "مسؤول امتثال اختبار", true],
-      [U.sysadmin, "0500e0a007", "مسؤول نظام اختبار", true], [U.employee, "0500e0a008", "موظف اختبار", true],
+      [U.sysadmin, "0500e0a007", "مسؤول نظام اختبار", true], [U.employee, "0500e0a008", "موظف اختبار", true], [U.sharia, "0500e0a009", "مختص شرعي اختبار", true],
     ];
     for (const [id, phone, name, staff] of users)
       await c.query(`insert into users (id, phone, email, full_name, is_staff, status, birth_date) values ($1, $2, $3, $4, $5, 'active', '1990-01-01') on conflict (id) do nothing`, [id, phone, `${phone}@example.test`, name, staff]);
-    for (const [u, r] of [[U.admin, "super_admin"], [U.adminNoMfa, "super_admin"], [U.mlro, "mlro"], [U.sysadmin, "system_admin"], [U.employee, "employee"]])
+    for (const [u, r] of [[U.admin, "super_admin"], [U.adminNoMfa, "super_admin"], [U.mlro, "mlro"], [U.sysadmin, "system_admin"], [U.employee, "employee"], [U.sharia, "reviewer_sharia"]])
       await c.query(`insert into user_roles (user_id, role_id) select $1, id from roles where key = $2 on conflict do nothing`, [u, r]);
     for (const [k, id] of Object.entries(U) as [keyof typeof U, string][])
       await c.query(`insert into sessions (user_id, token_hash, mfa_verified, idle_expires_at, absolute_expires_at) values ($1, $2, $3, now() + interval '1 hour', now() + interval '1 hour')`, [id, sessionHash(TOK[k]), k !== "adminNoMfa"]);
@@ -82,6 +84,10 @@ async function fixtures(db: string) {
     await c.query(`insert into service_requests (id, number, service_id, requester_user_id, waqf_id, status, intake) select $1, 'T-REQ-0e01', id, $2, $3, 'awaiting_client', '{"answers":{"x":"قديم"}}'::jsonb from services order by code limit 1 on conflict (id) do nothing`, [REQ.b, U.other, W.b]);
     await c.query(`insert into request_items (id, request_id, waqf_id, seq, kind, title, field_key, visibility, status) values ($1, $2, $3, 1, 'data', 'استكمال', 'x', 'client', 'open') on conflict (id) do nothing`, [REQ.item, REQ.b, W.b]);
     // stage 11.1 (after the review): a revoked power of attorney and an invitation in WAQF_B (Q19, Q23)
+    // stage 11.2: one stored dossier (public part, which the withholding trigger accepts) and its leaning (the
+    // specialist's part) — synthetic, written in the owner's (system) context
+    await c.query(`insert into fiqh_dossiers (id, question, dossier, sha256, stage, engine_version, created_by) values ($1, 'مسألة اختبار اصطناعية', '{"leaningWithheld": true, "weighing": null, "comparison": null, "statements": []}'::jsonb, 'x', 'preliminary', 'test', $2) on conflict do nothing`, [DOSSIER, U.employee]);
+    if ((await c.query(`select to_regclass('public.fiqh_leanings') is not null as t`)).rows[0].t) await c.query(`insert into fiqh_leanings (dossier_id, part) values ($1, '{"weighing": {"status": "weighed", "leaning": "permit"}}'::jsonb) on conflict do nothing`, [DOSSIER]);
     await c.query(`insert into delegations (waqf_id, agent_user_id, principal_user_id, power_of_attorney_no, scope, valid_from, valid_to, status) values ($1, $2, $3, 'T-POA-1', '["waqf.view"]'::jsonb, current_date - 10, current_date + 30, 'revoked')`, [W.b, U.mlro, U.other]);
     await c.query(`insert into invitations (waqf_id, phone, role_key, invited_by, expires_at, token_hash) values ($1, '0500e0b099', 'viewer', $2, now() + interval '7 days', md5(random()::text))`, [W.b, U.other]);
     await c.query("commit");
@@ -221,11 +227,18 @@ const ATTACKS: Attack[] = [
   { id: "Q21", finding: "R111-S-3", what: "bound system_admin: rewrite the super_admin's e-mail directly (not through admin_update_profile)", run: async (x) => { await bind(x, "sysadmin"); return ((await x.q(`update users set email = 'attacker@example.test', email_verified_at = now() where id = $1`, [U.admin])).rowCount ?? 0) > 0; } },
   { id: "Q22", finding: "R111-S-6", what: "bound nazir: a notification link that a browser resolves outside the platform («/\t/evil»)", run: async (x) => { await bind(x, "other"); return (await x.q(`select * from app_notify($1::uuid, 'request.status', '{}'::jsonb, $2::uuid, E'/\t/evil.example/login')`, [U.victim, W.b])).rows.length > 0; } },
   { id: "Q23", finding: "R111-S-7", what: "bound as a beneficiary: read the phone numbers of the waqf's invitations", run: async (x) => { await bind(x, "victim"); return n(await x.q(`select count(phone) from invitations where waqf_id = $1`, [W.b])) > 0; } },
+  // ── stage 11.2: the fiqh leaning is the sharia specialist's only (in the database, not the interface) ──
+  { id: "Q24", finding: "S112-F1", what: "bound staff member without the sharia permission: read the engine's leaning", run: async (x) => { await bind(x, "employee"); return n(await x.q(`select count(*) from fiqh_leanings`)) > 0; } },
+  { id: "Q25", finding: "S112-F1", what: "bound super_admin (not a sharia specialist): read the engine's leaning", run: async (x) => { await bind(x, "admin"); return n(await x.q(`select count(*) from fiqh_leanings`)) > 0; } },
+  { id: "Q26", finding: "S112-F1", what: "bound client: read the engine's leaning", run: async (x) => { await bind(x, "client"); return n(await x.q(`select count(*) from fiqh_leanings`)) > 0; } },
+  { id: "Q27", finding: "S112-F1", what: "bound staff member: store a dossier that carries the leaning where every staff member reads it", run: async (x) => { await bind(x, "employee"); return ((await x.q(`insert into fiqh_dossiers (question, dossier, sha256, stage, engine_version, created_by) values ('مسألة', '{"leaningWithheld": true, "weighing": {"status": "weighed", "leaning": "permit"}, "statements": []}'::jsonb, 'y', 'preliminary', 'test', $1)`, [U.employee])).rowCount ?? 0) > 0; } },
+  { id: "Q28", finding: "S112-F1", what: "bound sharia specialist: rewrite a stored leaning", run: async (x) => { await bind(x, "sharia"); return ((await x.q(`update fiqh_leanings set part = '{}'::jsonb where dossier_id = $1`, [DOSSIER])).rowCount ?? 0) > 0; } },
   { id: "T5", finding: "no-RLS", what: "bound as a client: plant a contact message or a notification template", run: async (x) => { await bind(x, "client"); await x.q(`update notification_templates set title_ar = title_ar where true`).then((r) => { if ((r.rowCount ?? 0) === 0) throw new Error("no rows"); }); return true; } },
 ];
 
 /** Must work on the new layer: the legitimate paths still open. */
 const CONTROLS: Attack[] = [
+  { id: "P17", finding: "S112-F1", what: "the sharia specialist reads the leaning; a staff member reads the dossier without it", run: async (x) => { await bind(x, "sharia"); const a = n(await x.q(`select count(*) from fiqh_leanings where dossier_id = $1`, [DOSSIER])); await x.q("rollback"); await x.q("begin"); await bind(x, "employee"); const b = n(await x.q(`select count(*) from fiqh_dossiers where id = $1`, [DOSSIER])); return a === 1 && b === 1; } },
   { id: "P12", finding: "S11-7", what: "the requester answers the open data item and the reply becomes the field's value (once, now)", run: async (x) => { await bind(x, "other"); const a = (await x.q(`update request_items set status = 'answered', response_text = 'جديد', answered_by = $1, answered_at = now() where id = $2`, [U.other, REQ.item])).rowCount; await x.q(`select app_client_completion($1::uuid, '"جديد"'::jsonb)`, [REQ.item]); const v = (await x.q(`select intake->'answers'->>'x' as v from service_requests where id = $1`, [REQ.b])).rows[0]?.v; return a === 1 && v === "جديد"; } },
   { id: "P13", finding: "S11-9", what: "the waqf's nazir notifies a member of the same waqf (template, link inside the platform)", run: async (x) => { await bind(x, "other"); const r = (await x.q(`select * from app_notify($1::uuid, 'request.status', '{"number":"T-1","status":"جاهز"}'::jsonb, $2::uuid, '/app')`, [U.victim, W.b])).rows; return r.length === 1; } },
   { id: "P14", finding: "S11-10", what: "the system_admin grants a role whose every permission they hold (system_admin); a super_admin locks the system_admin", run: async (x) => { await bind(x, "sysadmin"); const g = (await x.q(`select admin_grant_role($1, 'system_admin') as ok`, [U.employee])).rows[0]?.ok; await x.q("rollback"); await x.q("begin"); await bind(x, "admin"); await x.q(`select admin_set_standing($1, 'locked', null, false)`, [U.sysadmin]); return g === true; } },

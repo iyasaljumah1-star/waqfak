@@ -2707,6 +2707,44 @@ BEGIN
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'security definer functions executable by PUBLIC: %', bad; END IF;
 END $$;
 
+-- ── Stage 11.2 (owner's decision of 2026-11-27): the fiqh leaning is the sharia specialist's only ──
+-- A stored dossier carries no leaning (no weighing, no comparison, no reading of a text's ruling, no relation to the
+-- leaning, no «preliminary» status): those are in fiqh_leanings, which the database shows to the system and to a
+-- holder of knowledge.review.sharia only. Append-only, like the dossiers.
+CREATE OR REPLACE FUNCTION fiqh_dossier_withheld() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF coalesce(jsonb_typeof(NEW.dossier -> 'weighing'), 'null') <> 'null'
+     OR coalesce(jsonb_typeof(NEW.dossier -> 'comparison'), 'null') <> 'null'
+     OR jsonb_path_exists(NEW.dossier, '$.statements[*] ? (@.polarity != "unknown" || @.effective != "unknown" || @.applies != "unknown")')
+     OR jsonb_path_exists(NEW.dossier, '$.regulatory.relation[*]')
+     OR jsonb_path_exists(NEW.dossier, '$.regulatory.items[*] ? (@.polarity != "unknown" || @.applies != "unknown")')
+     OR coalesce(NEW.dossier #>> '{frame,status}', '') = 'preliminary'
+     OR coalesce(NEW.dossier ->> 'leaningWithheld', '') <> 'true' THEN
+    RAISE EXCEPTION 'fiqh_dossiers: a dossier is stored without the engine''s leaning (it goes to fiqh_leanings, for the sharia specialist)' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS fiqh_dossier_withheld ON fiqh_dossiers;
+CREATE TRIGGER fiqh_dossier_withheld BEFORE INSERT ON fiqh_dossiers FOR EACH ROW EXECUTE FUNCTION fiqh_dossier_withheld();
+
+ALTER TABLE fiqh_leanings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fiqh_leanings FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS fiqh_leaning_read ON fiqh_leanings;
+CREATE POLICY fiqh_leaning_read ON fiqh_leanings FOR SELECT TO waqfak_app USING (app_is_system() OR app_holds('knowledge.review.sharia'));
+DROP POLICY IF EXISTS fiqh_leaning_insert ON fiqh_leanings;
+CREATE POLICY fiqh_leaning_insert ON fiqh_leanings FOR INSERT TO waqfak_app WITH CHECK (app_is_system() OR app_is_staff());
+DROP POLICY IF EXISTS fiqh_leaning_owner ON fiqh_leanings;
+CREATE POLICY fiqh_leaning_owner ON fiqh_leanings FOR ALL TO waqfak_owner USING (true) WITH CHECK (true);
+DROP TRIGGER IF EXISTS ref_append_only ON fiqh_leanings;
+CREATE TRIGGER ref_append_only BEFORE UPDATE OR DELETE ON fiqh_leanings FOR EACH ROW EXECUTE FUNCTION ref_append_only();
+DROP TRIGGER IF EXISTS ref_no_truncate ON fiqh_leanings;
+CREATE TRIGGER ref_no_truncate BEFORE TRUNCATE ON fiqh_leanings FOR EACH STATEMENT EXECUTE FUNCTION ref_append_only();
+REVOKE ALL ON fiqh_leanings FROM PUBLIC;
+REVOKE UPDATE, DELETE, TRUNCATE ON fiqh_leanings FROM waqfak_app;
+GRANT SELECT, INSERT ON fiqh_leanings TO waqfak_app;
+-- no other role reads it (the sign-in role, the compliance role)
+REVOKE ALL ON fiqh_leanings FROM waqfak_auth;
+
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,
 -- and pg_temp — the caller's own temporary schema — is searched FIRST unless it is named. A definer function with

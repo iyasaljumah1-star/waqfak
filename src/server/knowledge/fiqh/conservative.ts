@@ -116,7 +116,7 @@ export type FactsFrame = {
    * «needs_facts»: a fact the ruling turns on is not established — no recommendation; «no_result»: the texts give no
    * ruling on these facts (unclear, contrary, none) — no recommendation; «preliminary»: a leaning, always preliminary.
    */
-  status: "needs_facts" | "no_result" | "preliminary";
+  status: "needs_facts" | "no_result" | "preliminary" | "withheld";
   statusAr: string;
   established: FrameFact[];
   notEstablished: FrameGap[];
@@ -134,7 +134,8 @@ export const FRAME_NOTE =
 export const STATUS_AR: Record<FactsFrame["status"], string> = {
   needs_facts: "يحتاج استكمال الوقائع",
   no_result: "لا يُستخلص حكم من النصوص على هذه الوقائع — يحتاج مراجعة مختص",
-  preliminary: "نتيجة أولية — تحتاج مراجعة مختص",
+  preliminary: "نتيجة أولية غير معتمدة — تحتاج مراجعة المختص الشرعي",
+  withheld: "عُرضت الوقائع والنصوص وقيودها — الميل الأولي لا يظهر إلا للمختص الشرعي",
 };
 
 type Result = { statements: Statement[]; comparison: Comparison; weighing: Weighing; frame: FactsFrame };
