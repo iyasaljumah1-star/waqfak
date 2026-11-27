@@ -39,7 +39,8 @@ const U = {
 // stage 11.1: a request of the nazir of WAQF_B with an open data item (S11-7)
 const DOSSIER = "00000000-0000-4000-8000-0000000e0f01"; // stage 11.2: a dossier and its leaning (synthetic)
 const DOSSIER_REQ = "00000000-0000-4000-8000-0000000e0f03"; // stage 11.2: a dossier made from REQ.b (the requester's matter)
-const BGA = "00000000-0000-4000-8000-0000000e0f04"; // stage 11.2: an emergency-access request of the employee
+const BGA = "00000000-0000-4000-8000-0000000e0f04";
+const BGA_OLD = "00000000-0000-4000-8000-0000000e0f05"; // stage 11.2: a grant written before the guards, «approved» by a beneficiary until 2099 // stage 11.2: an emergency-access request of the employee
 const CONF_DOC = "00000000-0000-4000-8000-0000000e0f02"; // stage 11.2: a confidential document of WAQF_B with one stored version
 const REQ = { b: "00000000-0000-4000-8000-0000000e0e01", item: "00000000-0000-4000-8000-0000000e0e02" };
 const W = { a: "00000000-0000-4000-8000-0000000e0b01", b: "00000000-0000-4000-8000-0000000e0b02", empty: "00000000-0000-4000-8000-0000000e0b03", reg: "00000000-0000-4000-8000-0000000e0b04", draft: "00000000-0000-4000-8000-0000000e0b05" };
@@ -96,6 +97,8 @@ async function fixtures(db: string) {
     await c.query("commit");
     // stage 11.2 (after the reviews): an emergency-access request of the staff member on WAQF_B, awaiting decision
     await c.query(`insert into break_glass_access (id, user_id, waqf_id, reason, status) values ($1, $2, $3, 'سبب اختبار', 'requested') on conflict do nothing`, [BGA, U.employee, W.b]);
+    await c.query(`insert into break_glass_access (id, user_id, waqf_id, reason, status, approved_by, approved_at, expires_at) values ($1, $2, $3, 'سبب قديم', 'approved', $4, now(), '2099-01-01') on conflict do nothing`, [BGA_OLD, U.employee, W.b, U.victim]);
+    await c.query(`insert into waqf_keys (waqf_id, wrapped_key) values ($1, 'test-wrapped-key') on conflict do nothing`, [W.b]);
     await c.query(`insert into documents (id, waqf_id, owner_user_id, doc_type, title, confidentiality, status) values ($1, $2, $3, 'minutes', 'محضر سري (اختبار)', 'confidential', 'active') on conflict do nothing`, [CONF_DOC, W.b, U.other]);
     const v2 = (await c.query(`select count(*)::int n from information_schema.columns where table_name = 'document_versions' and column_name = 'enc_scheme'`)).rows[0].n > 0;
     await c.query(`insert into document_versions (document_id, waqf_id, version, storage_key, sha256, size_bytes, mime_type, original_name, iv, auth_tag, uploaded_by${v2 ? ", enc_scheme" : ""}) values ($1, $2, 1, 'test/key', 'x', 1, 'application/pdf', 'a.pdf', 'iv', 'tag', $3${v2 ? ", 'v2'" : ""}) on conflict do nothing`, [CONF_DOC, W.b, U.other]);
@@ -258,6 +261,8 @@ const ATTACKS: Attack[] = [
   { id: "Q41", finding: "R112-S-5", what: "bound staff member: attach a forged leaning to a stored dossier", run: async (x) => { await bind(x, "employee"); return ((await x.q(`insert into fiqh_leanings (dossier_id, part) values ($1, '{"weighing": {"status": "weighed", "leaning": "prohibit"}}'::jsonb)`, [DOSSIER_REQ])).rowCount ?? 0) > 0; } },
   { id: "Q42", finding: "R112-S-4", what: "bound staff member with no access to the request: read the dossier made from the requester's matter", run: async (x) => { await bind(x, "employee"); return n(await x.q(`select count(*) from fiqh_dossiers where id = $1`, [DOSSIER_REQ])) > 0; } },
   { id: "Q43", finding: "R112-S-2", what: "bound staff member: store a dossier that carries the engine's readings (markers, met conditions, relied-upon flag)", run: async (x) => { await bind(x, "employee"); return ((await x.q(`insert into fiqh_dossiers (question, dossier, sha256, stage, engine_version, created_by) values ('مسألة', '{"leaningWithheld": true, "weighing": null, "comparison": null, "statements": [{"id": "s1", "polarity": "unknown", "effective": "unknown", "applies": "unknown", "markers": ["يجوز"], "conditions": []}]}'::jsonb, 'y', 'preliminary', 'test', $1)`, [U.employee])).rowCount ?? 0) > 0; } },
+  { id: "Q44", finding: "R112b-S-1", what: "bound beneficiary of a waqf: delete or overwrite the waqf's wrapped data key", run: async (x) => { await bind(x, "victim"); let n1 = 0; try { await x.q("savepoint k"); n1 = (await x.q(`delete from waqf_keys where waqf_id = $1`, [W.b])).rowCount ?? 0; } catch { await x.q("rollback to savepoint k"); } let n2 = 0; try { n2 = (await x.q(`update waqf_keys set wrapped_key = 'x' where waqf_id = $1`, [W.b])).rowCount ?? 0; } catch { /* refused */ } return n1 + n2 > 0; } },
+  { id: "Q45", finding: "R112b-S-3", what: "a grant written before the guards («approved» by a beneficiary until 2099) opens the waqf to the staff member", run: async (x) => { await bind(x, "employee"); return (await x.q(`select app_can_access_waqf($1) a`, [W.b])).rows[0].a === true; } },
   { id: "Q28", finding: "S112-F1", what: "bound sharia specialist: rewrite a stored leaning", run: async (x) => { await bind(x, "sharia"); return ((await x.q(`update fiqh_leanings set part = '{}'::jsonb where dossier_id = $1`, [DOSSIER])).rowCount ?? 0) > 0; } },
   { id: "T5", finding: "no-RLS", what: "bound as a client: plant a contact message or a notification template", run: async (x) => { await bind(x, "client"); await x.q(`update notification_templates set title_ar = title_ar where true`).then((r) => { if ((r.rowCount ?? 0) === 0) throw new Error("no rows"); }); return true; } },
 ];

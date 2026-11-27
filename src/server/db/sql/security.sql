@@ -2984,6 +2984,96 @@ CREATE OR REPLACE FUNCTION app_can_see_document(doc uuid) RETURNS boolean LANGUA
                  AND (r.requester_user_id = app_current_user() OR r.assigned_to_user_id = app_current_user() OR app_holds('admin.requests.all'))))))
 $$;
 
+-- ── Stage 11.2, after the second independent AI reviews of 06d45b0 ──
+-- R112b-S-1 (Medium, pre-existing): a waqf's wrapped data key is written once and never changed or removed from a
+-- session — overwriting or deleting it made every encrypted document of the waqf unreadable. The application only
+-- inserts keys (waqf creation, documents/core.ts dataKeyFor).
+REVOKE UPDATE, DELETE, TRUNCATE ON waqf_keys FROM waqfak_app;
+DROP POLICY IF EXISTS wk_no_change ON waqf_keys;
+CREATE POLICY wk_no_change ON waqf_keys AS RESTRICTIVE FOR UPDATE TO waqfak_app USING (app_is_system()) WITH CHECK (app_is_system());
+DROP POLICY IF EXISTS wk_no_delete ON waqf_keys;
+CREATE POLICY wk_no_delete ON waqf_keys AS RESTRICTIVE FOR DELETE TO waqfak_app USING (app_is_system());
+
+-- R112b-S-3: an emergency-access grant opens a waqf only when it was approved by a holder of breakglass.approve and
+-- for 24 hours at most — whatever was written before the restrictive policies of this stage
+CREATE OR REPLACE FUNCTION app_bga_valid(b break_glass_access) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT b.status = 'approved' AND b.expires_at > now() AND b.approved_by IS NOT NULL AND b.approved_by <> b.user_id
+     AND b.approved_at IS NOT NULL AND b.expires_at <= b.approved_at + interval '24 hours 5 minutes'
+     AND EXISTS (SELECT 1 FROM users u WHERE u.id = b.user_id AND u.is_staff)
+     AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id
+                  WHERE ur.user_id = b.approved_by AND p.key = 'breakglass.approve')
+$$;
+REVOKE ALL ON FUNCTION app_bga_valid(break_glass_access) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_bga_valid(break_glass_access) TO waqfak_app;
+CREATE OR REPLACE FUNCTION app_can_access_waqf(w uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT
+    w IS NULL
+    OR app_has_global_access()
+    OR EXISTS (
+      SELECT 1 FROM waqf_memberships m
+      WHERE m.waqf_id = w AND m.user_id = app_current_user() AND m.status = 'active'
+        AND (m.ends_at IS NULL OR m.ends_at > now())
+    )
+    OR EXISTS (
+      SELECT 1 FROM service_requests r
+      WHERE r.waqf_id = w AND r.assigned_to_user_id = app_current_user()
+        AND r.status NOT IN ('closed', 'cancelled', 'rejected')
+    )
+    OR EXISTS (
+      SELECT 1 FROM delegations d
+      WHERE d.waqf_id = w AND d.agent_user_id = app_current_user() AND d.status = 'active'
+        AND current_date BETWEEN d.valid_from AND d.valid_to
+    )
+    OR EXISTS (SELECT 1 FROM break_glass_access b WHERE b.waqf_id = w AND b.user_id = app_current_user() AND app_bga_valid(b))
+$$;
+CREATE OR REPLACE FUNCTION app_waqf_doc_perm(w uuid, perm text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT app_current_user() IS NOT NULL AND (
+    EXISTS (SELECT 1 FROM waqf_memberships m JOIN roles r ON r.key = m.role_key JOIN role_permissions rp ON rp.role_id = r.id
+              JOIN permissions p ON p.id = rp.permission_id AND p.key = perm
+             WHERE m.waqf_id = w AND m.user_id = app_current_user() AND m.status = 'active' AND m.role_key <> 'agent' AND (m.ends_at IS NULL OR m.ends_at > now()))
+    OR (app_member_holds(w, perm) AND EXISTS (SELECT 1 FROM roles r JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
+                                              WHERE r.key = 'agent' AND p.key = perm))
+    OR (perm IN ('documents.view', 'documents.view_confidential') AND app_is_staff() AND (
+          app_has_global_access()
+          OR EXISTS (SELECT 1 FROM service_requests r WHERE r.waqf_id = w AND r.assigned_to_user_id = app_current_user()
+                      AND r.status NOT IN ('closed', 'cancelled', 'rejected'))))
+    OR (perm = 'documents.view' AND app_is_staff() AND (
+          (app_holds('admin.waqfs.edit') AND EXISTS (SELECT 1 FROM waqfs x WHERE x.id = w AND x.status::text <> 'ended'))
+          OR EXISTS (SELECT 1 FROM break_glass_access g WHERE g.waqf_id = w AND g.user_id = app_current_user() AND app_bga_valid(g)))))
+$$;
+-- (the 24-hour cap of a new decision is checked against the decision's own time: approved_at is that time)
+CREATE OR REPLACE FUNCTION bga_fixed() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.waqf_id IS DISTINCT FROM OLD.waqf_id OR NEW.reason IS DISTINCT FROM OLD.reason OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION 'break_glass_access: the person, waqf and reason of a request do not change' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
+       (OLD.status = 'requested' AND NEW.status IN ('approved', 'rejected')) OR (OLD.status = 'approved' AND NEW.status = 'revoked')) THEN
+    RAISE EXCEPTION 'break_glass_access: % → % is not a decision', OLD.status, NEW.status USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF NEW.status = OLD.status AND (NEW.expires_at IS DISTINCT FROM OLD.expires_at OR NEW.approved_by IS DISTINCT FROM OLD.approved_by OR NEW.approved_at IS DISTINCT FROM OLD.approved_at) THEN
+    RAISE EXCEPTION 'break_glass_access: a decision is not changed (revoke it)' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF OLD.status = 'requested' AND NEW.status IN ('approved', 'rejected') AND session_user = 'waqfak_app'
+     AND (NEW.approved_at IS NULL OR abs(extract(epoch FROM (NEW.approved_at - now()))) > 300) THEN
+    RAISE EXCEPTION 'break_glass_access: a decision carries the time it is made' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.status = 'approved' AND OLD.status = 'requested' AND (NEW.expires_at IS NULL OR NEW.expires_at > now() + interval '24 hours 5 minutes') THEN
+    RAISE EXCEPTION 'break_glass_access: emergency access is granted for 24 hours at most' USING ERRCODE = 'check_violation';
+  END IF;
+  IF session_user = 'waqfak_app' AND NEW.status IN ('approved', 'rejected') AND OLD.status = 'requested' AND NEW.approved_by IS DISTINCT FROM app_current_user() THEN
+    RAISE EXCEPTION 'break_glass_access: a decision is recorded in its maker''s name' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- R112b-S-4: an account administrator's second-factor reset entries, like the sign-in ones, to audit holders only
+DROP POLICY IF EXISTS audit_auth_events ON audit_logs;
+CREATE POLICY audit_auth_events ON audit_logs AS RESTRICTIVE FOR SELECT TO waqfak_app USING (
+  waqf_id IS NOT NULL OR NOT (action LIKE 'auth.%' OR action LIKE 'user.mfa%' OR action LIKE 'admin.user.mfa%') OR app_is_system()
+  OR actor_user_id = app_current_user() OR (app_holds('admin.audit') AND app_bound_mfa()));
+
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,
 -- and pg_temp — the caller's own temporary schema — is searched FIRST unless it is named. A definer function with

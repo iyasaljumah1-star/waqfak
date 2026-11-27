@@ -42,7 +42,14 @@ export const CONCEPTS: Concept[] = [
   { key: "cash", label: "وجه الانتفاع بالنقود", affirm: /قرض|القرض|استثمار|مضارب|تحلي|الوزن/ },
 ];
 // a negator, or a verb of refusal that negates its complement («رفض القاضي الإذن» is no permission)
-const NEGATORS = /^(?:لم|لا|ليس|ليست|غير|بلا|بدون|عدم|دون|ما|لن|رفض|رفضت|يرفض|منع|منعت|امتنع|امتنعت|رد|ردت|سحب|سحبت|الغي|الغت)$/;
+const NEGATOR_WORDS = /^(?:لم|لا|ليس|ليست|غير|بلا|بدون|عدم|دون|ما|لن|رفض|رفضت|يرفض|منع|منعت|امتنع|امتنعت|رد|ردت|سحب|سحبت|الغي|الغت)$/;
+/**
+ * Stage 11.2 (independent review R112b-F-1): a negating PARTICLE written with the conjunction «و» or «ف» joined to it
+ * («ولم»، «وليس»، «ولا»، «فليس») is still a negator — a fact is commonly one sentence joined with «و», and reading
+ * «ولم تأذن المحكمة» as permission given inverted the fact. Only particles take the joined conjunction here: a verb
+ * that begins with «و» («ورد»، «وردت») is not the negating verb «رد».
+ */
+const NEGATORS = { test: (w: string) => NEGATOR_WORDS.test(w) || /^[وف](?:لم|لا|ليس|ليست|غير|بلا|بدون|عدم|دون|ما|لن)$/.test(w) };
 /**
  * Not knowing is not a «no» (N9-4): a clause that says the fact is unknown, unestablished or unclear — «لا نعلم هل…»،
  * «لم يتبين»، «لم يثبت لدينا»، «لا توجد لدينا معلومة»، «غير معلوم»، «مجهول»، a question inside the fact — leaves every
