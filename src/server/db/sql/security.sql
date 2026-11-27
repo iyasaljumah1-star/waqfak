@@ -2776,15 +2776,31 @@ GRANT EXECUTE ON FUNCTION app_user_mfa(uuid) TO waqfak_app;
 CREATE OR REPLACE FUNCTION app_doc_perm(c text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE c WHEN 'internal' THEN 'documents.view' WHEN 'confidential' THEN 'documents.view_confidential' WHEN 'secret' THEN 'documents.view_secret' END
 $$;
+-- the waqf-level permissions a person holds for a waqf's documents, as authz/context.ts loadWaqfAccess derives them:
+-- membership (or the agent's scope), staff assigned on an open request of the waqf and global access (internal and
+-- confidential, never secret), a staff file editor (internal), an approved unexpired break-glass grant (internal)
+CREATE OR REPLACE FUNCTION app_waqf_doc_perm(w uuid, perm text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT app_current_user() IS NOT NULL AND (
+    app_member_holds(w, perm)
+    OR (perm IN ('documents.view', 'documents.view_confidential') AND app_is_staff() AND (
+          app_has_global_access()
+          OR EXISTS (SELECT 1 FROM service_requests r WHERE r.waqf_id = w AND r.assigned_to_user_id = app_current_user()
+                      AND r.status NOT IN ('closed', 'cancelled', 'rejected'))))
+    OR (perm = 'documents.view' AND app_is_staff() AND (
+          (app_holds('admin.waqfs.edit') AND EXISTS (SELECT 1 FROM waqfs x WHERE x.id = w AND x.status::text <> 'ended'))
+          OR EXISTS (SELECT 1 FROM break_glass_access g WHERE g.waqf_id = w AND g.user_id = app_current_user() AND g.status = 'approved' AND g.expires_at >= now()))))
+$$;
 CREATE OR REPLACE FUNCTION app_can_see_document(doc uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT app_is_system() OR EXISTS (
     SELECT 1 FROM documents d WHERE d.id = doc AND app_current_user() IS NOT NULL AND (
       d.owner_user_id = app_current_user()
-      OR (d.waqf_id IS NOT NULL AND (app_holds(app_doc_perm(d.confidentiality::text)) OR app_member_holds(d.waqf_id, app_doc_perm(d.confidentiality::text))))
+      OR (d.waqf_id IS NOT NULL AND app_waqf_doc_perm(d.waqf_id, app_doc_perm(d.confidentiality::text)))
       OR (d.waqf_id IS NULL AND d.request_id IS NOT NULL AND d.confidentiality::text <> 'secret' AND EXISTS (
             SELECT 1 FROM service_requests r WHERE r.id = d.request_id
                AND (r.requester_user_id = app_current_user() OR r.assigned_to_user_id = app_current_user() OR app_holds('admin.requests.all'))))))
 $$;
+REVOKE ALL ON FUNCTION app_waqf_doc_perm(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_waqf_doc_perm(uuid, text) TO waqfak_app;
 REVOKE ALL ON FUNCTION app_can_see_document(uuid), app_doc_perm(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_can_see_document(uuid), app_doc_perm(text) TO waqfak_app;
 DROP POLICY IF EXISTS dv_clearance ON document_versions;
