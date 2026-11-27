@@ -25,7 +25,7 @@ import { extractText } from "@/server/modules/ai/extract";
 import { engineAuth } from "../actor";
 import { ENGINE_VERSION } from "../constants";
 import { retrieve, availableRefCodes } from "@/server/knowledge/retrieve";
-import { matterOf, sectionQuestion } from "@/server/knowledge/question";
+import { freeTextKeys, matterOf, sectionQuestion } from "@/server/knowledge/question";
 import { research, saveDossier } from "@/server/knowledge/fiqh/research";
 import { maskPII } from "@/server/modules/ai/safety";
 import { DRAFT_FLAG_AR, KIND_AR } from "@/server/knowledge/policy";
@@ -262,7 +262,7 @@ export async function processRequest(job: ClaimedJob): Promise<RunOutcome> {
             const analysisDef = TEMPLATES[def.profile].analysis.find((a) => `analysis:${a.key}` === sec.key);
             // the single retrieval route: only passages the citation policy authorises reach the model as sources
             // the question is the request's matter (masked, local retrieval only), not the section's writing instruction
-            const question = sectionQuestion({ serviceName: rc.service.nameAr, sectionTitle: sec.title, instruction: analysisDef?.prompt, query: w.query, matter: matterOf(rc.req, maskPII) });
+            const question = sectionQuestion({ serviceName: rc.service.nameAr, sectionTitle: sec.title, instruction: analysisDef?.prompt, query: w.query, matter: matterOf(rc.req, maskPII, 500, freeTextKeys(serviceForm(rc.service))) });
             const kb = await retrieve(tx, { question, service: rc.service.code, asOf: new Date().toISOString().slice(0, 10), refCodes, needBinding: BINDING_PROFILES.has(def.profile), limit: 4 });
             // an internal draft (owner's order 2026-11-07, §4–§5): the passages usable for a draft — reviewed or not, each
             // passed on with its flags (unreviewed, OCR, contemporary book, not the school's view…). Nothing reaches the
@@ -302,7 +302,7 @@ export async function processRequest(job: ClaimedJob): Promise<RunOutcome> {
             // a section resting on the school's books or «الميسّر» carries a research dossier for the sharia reviewer:
             // the document is not approved before the dossier's result is approved or modified (§7.9)
             if (picked.some((r) => r.hit.refKind === "classical_fiqh" || r.hit.refKind === "contemporary_book")) {
-              const matter = matterOf(rc.req, maskPII);
+              const matter = matterOf(rc.req, maskPII, 500, freeTextKeys(serviceForm(rc.service)));
               const dossier = await research(tx, { question: question, facts: matter ? [{ text: matter, status: "established" }] : [], service: rc.service.code, asOf: new Date().toISOString().slice(0, 10), stage: "draft" });
               const saved = await saveDossier(tx, dossier, { createdBy: eauth.user.id, requestId: rc.req.id, outputId: o.id });
               b.dossierId = saved.id;

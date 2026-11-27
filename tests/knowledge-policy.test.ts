@@ -241,3 +241,26 @@ describe("the public assistant and regulatory questions (review B11)", () => {
     expect(draftSufficiency([{ hit: book, draft: draftUse(book, ctx, {}) }], { binding: true })).toMatchObject({ sufficient: false });
   });
 });
+
+describe("the matter of a form request (stage 11.2, engine path)", () => {
+  it("is the requester's free-text answers, not the generated summary of the form with its labels and contact data", async () => {
+    const { matterOf, freeTextKeys } = await import("../src/server/knowledge/question");
+    const { formFor } = await import("../src/server/modules/requests/intake/forms");
+    const keys = freeTextKeys(formFor({ code: "C01", audiences: ["nazir"] }));
+    expect(keys).toContain("goal");
+    expect(keys).not.toContain("contactName");
+    const req = {
+      details: "■ مقدم الطلب وصفته\nالاسم الكامل: ناظر تجريبي\nرقم الجوال: 0555002001\n■ التقييم الأساسي\nملاحظة إضافية (اختياري): التزامات الناظر في الإفصاح",
+      intake: { answers: { goal: "التزامات الناظر في الإفصاح للهيئة عن أعمال النظارة", contactName: "ناظر تجريبي — عبدالله", contactPhone: "0555002001", focus: ["governance"] } },
+    };
+    const m = matterOf(req, (s) => s, 500, keys);
+    expect(m).toBe("التزامات الناظر في الإفصاح للهيئة عن أعمال النظارة");
+    // the redaction placeholders are not part of the matter, and the redacted numbers never are
+    const pii = matterOf({ intake: { answers: { goal: "التزامات الناظر في الإفصاح 0551234567 1012345678" } } }, (s) => s.replace(/05\d{8}/g, "[جوال]").replace(/1\d{9}/g, "[هوية]"), 500, keys);
+    expect(pii).toBe("التزامات الناظر في الإفصاح");
+    // a request without form answers keeps the earlier behaviour (its details are the requester's own words)
+    expect(matterOf({ details: "هل للناظر أن يستدين على الوقف؟" }, (s) => s, 500, keys)).toBe("هل للناظر أن يستدين على الوقف؟");
+    // a form request whose free text is empty has no matter: the question falls back to the service and section
+    expect(matterOf({ ...req, intake: { answers: { contactName: "ناظر تجريبي — عبدالله" } } }, (s) => s, 500, keys)).toBe("");
+  });
+});

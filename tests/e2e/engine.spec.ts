@@ -18,7 +18,12 @@ import { demo, loginAs, passWaqfData } from "./helpers";
 
 const ex = expect.configure({ timeout: 30_000 });
 const SERVICE = "C01";
-const MARKER = "ملاحظة-اختبار-0551234567-1012345678";
+/** Stage 11.2: the request's matter. Under the stage 11.1 rule a draft rests on a binding text that covers the matter;
+ *  a request whose only text is the marker has no matter and is (rightly) blocked. The personal numbers stay in the
+ *  request exactly as before (they were in the former marker «ملاحظة-اختبار-0551234567-1012345678»), so every check
+ *  that they never leave it is unchanged. */
+const MATTER = "التزامات الناظر في الإفصاح للهيئة عن أعمال النظارة";
+const PII = "0551234567 1012345678";
 
 function envLine(key: string) {
   return readFileSync(".env", "utf8").split("\n").find((l) => l.startsWith(`${key}=`))!.slice(key.length + 1).trim();
@@ -125,7 +130,7 @@ test.describe("processing core: automatic processing, final approval, release", 
 
   test("1 · the client submits and gets only the confirmation; the worker processes the request on its own", async ({ browser, viewport }) => {
     const page = await as(browser, "nazir", viewport);
-    reqId = await openC01(page, demo().waqfs.A, MARKER);
+    reqId = await openC01(page, demo().waqfs.A, `${MATTER} ${PII}`);
     await page.getByRole("button", { name: "طلب النتيجة" }).click();
     await page.waitForURL(/\?created=1/);
     const conf = page.getByTestId("submitted-confirmation");

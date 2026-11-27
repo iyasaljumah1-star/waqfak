@@ -2745,6 +2745,16 @@ GRANT SELECT, INSERT ON fiqh_leanings TO waqfak_app;
 -- no other role reads it (the sign-in role, the compliance role)
 REVOKE ALL ON fiqh_leanings FROM waqfak_auth;
 
+-- ── Stage 11.2 (engine end to end, «ثالثاً»): the engine's own registry of texts is written by the engine ──
+-- The engine writes on the system login WITH its own account declared (withSystemAs: app.user_id = the engine actor),
+-- which app_is_system() does not count as the system. The block registry therefore refused every block the engine
+-- wrote (found by the first run that reached the writing step). What the table requires is the system LOGIN: only
+-- that login may declare an actor, and the application and sign-in logins hold nothing on the table (grants above).
+DROP POLICY IF EXISTS eb_system ON engine_blocks;
+CREATE POLICY eb_system ON engine_blocks FOR ALL TO waqfak_system
+  USING (session_user NOT IN ('waqfak_app', 'waqfak_auth'))
+  WITH CHECK (session_user NOT IN ('waqfak_app', 'waqfak_auth'));
+
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,
 -- and pg_temp — the caller's own temporary schema — is searched FIRST unless it is named. A definer function with
