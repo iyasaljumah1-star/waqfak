@@ -2989,6 +2989,8 @@ $$;
 -- session — overwriting or deleting it made every encrypted document of the waqf unreadable. The application only
 -- inserts keys (waqf creation, documents/core.ts dataKeyFor).
 REVOKE UPDATE, DELETE, TRUNCATE ON waqf_keys FROM waqfak_app;
+-- the system login keeps removing the key of a waqf it removes (demo reset, test fixtures); never a person's session
+GRANT DELETE ON waqf_keys TO waqfak_system;
 DROP POLICY IF EXISTS wk_no_change ON waqf_keys;
 CREATE POLICY wk_no_change ON waqf_keys AS RESTRICTIVE FOR UPDATE TO waqfak_app USING (app_is_system()) WITH CHECK (app_is_system());
 DROP POLICY IF EXISTS wk_no_delete ON waqf_keys;
