@@ -1,4 +1,6 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { readdirSync, rmSync } from "node:fs";
 
 /** The intake form's submit button: its wording depends on the service (src/lib/submit-label.ts, unit-tested). */
 export const INTAKE_SUBMIT = /^(إرسال الطلب|طلب النتيجة|إرسال للاعتماد)$/;
@@ -101,4 +103,28 @@ export async function passWaqfData(page: Page, review: "confirmed" | "needs_upda
   await page.getByRole("button", { name: "التالي" }).click();
   await expect(heading).toBeHidden();
   return true;
+}
+
+// ───────────────────────── V1 C7: state isolation per spec and per platform ─────────────────────────
+/**
+ * Recreates the synthetic demonstration data and removes what earlier specs left (test accounts, their waqfs and
+ * requests) — on the development database only — and drops every cached login. Called before each spec file, in each
+ * project (desktop, mobile), so that no spec reads a state another spec or the other platform produced.
+ */
+export function resetDemo() {
+  const env = readFileSync(".env", "utf8");
+  const owner = env.split("\n").find((l) => l.startsWith("DATABASE_OWNER_URL="))?.slice("DATABASE_OWNER_URL=".length).trim();
+  if (!owner || !/\/waqfak_dev(\?|$)/.test(owner)) throw new Error("resetDemo: the development database only");
+  const childEnv = { ...process.env, DATABASE_OWNER_URL: owner, SYSTEM_DATABASE_URL: owner, DATABASE_URL: owner, NODE_ENV: "development" as const };
+  for (const args of [["--purge-tests"], ["--reset"]]) {
+    execFileSync("npx", ["tsx", "--conditions=react-server", "scripts/seed-demo.ts", ...args], { env: childEnv, stdio: "pipe", timeout: 120_000 });
+  }
+  execFileSync("psql", [owner, "-qc", "delete from rate_limits"], { stdio: "pipe" });
+  rmSync("storage/.e2e-auth", { recursive: true, force: true });
+  if (existsSync("/tmp/claude-0")) for (const f of readdirSync("/tmp/claude-0")) if (/^e2e-.*\.json$/.test(f)) rmSync(`/tmp/claude-0/${f}`, { force: true });
+}
+
+/** Call at the top of a spec file: the demonstration data is reset before its first test, in each project. */
+export function isolateSpec() {
+  test.beforeAll(() => resetDemo());
 }

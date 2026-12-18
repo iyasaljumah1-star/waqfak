@@ -2,7 +2,9 @@ import { expect as baseExpect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import pg from "pg";
 import { readFileSync } from "node:fs";
-import { demo, loginAs, uniquePhone, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, uniquePhone, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Orders of 2026-10-24 and 2026-10-26: a waqf file is completed and corrected after it is created — by the team's file
@@ -265,8 +267,8 @@ test.describe.serial("waqf file editing and the separation of waqfs from request
     await client.goto("/app");
     await expect(client.getByTestId("home-requests")).toContainText("جلسة تصميم الوقف");
     const admin = await staff(browser, "admin");
-    const ops = await staff(browser, "ops");
-    await runTeam(admin, ops, freeReq);
+    const reviewer = await staff(browser, "csharia"); // V1 C4: T01's sharia memo is approved by a sharia consultant
+    await runTeam(admin, reviewer, freeReq);
     expect(await reqStatus(freeReq)).toBe("awaiting_client_approval");
     await clientApproves(client, freeReq);
     await closeRequest(admin, freeReq);
@@ -285,8 +287,8 @@ test.describe.serial("waqf file editing and the separation of waqfs from request
     test.setTimeout(480_000);
     await fillAndSubmit(client, linkedReq);
     const admin = await staff(browser, "admin");
-    const ops = await staff(browser, "ops");
-    await runTeam(admin, ops, linkedReq);
+    const reviewer = await staff(browser, "clegal"); // V1 C4: T04's legal review is approved by a legal consultant
+    await runTeam(admin, reviewer, linkedReq);
     await clientApproves(client, linkedReq);
     await closeRequest(admin, linkedReq);
     expect(await reqStatus(linkedReq)).toBe("closed");
@@ -312,6 +314,7 @@ test.describe.serial("waqf file editing and the separation of waqfs from request
     expect(rv.description).toContain("استُخدمت في مخرج معتمد");
     expect(rv.priority).toBe("high");
     // another editor sees the value before and after (from the audit trail), asks for a correction with a reason
+    const ops = await staff(browser, "ops");
     await ops.goto(`/admin/waqfs/${waqfId}#file-reviews`);
     const card = ops.getByTestId(`file-review-${rv.id}`);
     await expect(card).toContainText("نص الشرط");

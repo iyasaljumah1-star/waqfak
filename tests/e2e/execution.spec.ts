@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, passWaqfData, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Execution engine (phase 3), synthetic data only:
@@ -191,27 +193,30 @@ test.describe.serial("execution engine: next step, drafted documents, verificati
     await ex(admin.getByTestId("output-versions").locator("li")).toHaveCount(2);
 
     await nextStep(admin, willReq, /أرسل المسودة للمراجعة/);
-    // independent policy: the preparer here is the system administrator — direct approval would be allowed and
-    // recorded (no written policy requires a second person); a reviewer who did not prepare it approves instead
+    // independent sharia output (V1 C4): its preparer — here the system administrator — never approves it, direct
+    // approval or not; a sharia consultant who did not prepare it approves instead
     await go(admin, `/admin/requests/${willReq}/outputs/${o.id}`);
-    await ex(admin.getByText("أنت ممن أعدّوا هذا المخرج؛ يُسجَّل اعتمادك اعتمادًا ذاتيًا", { exact: false })).toBeVisible();
-    // another reviewer approves with the advisor's signature (sharia output → in the editor)
+    await ex(admin.getByTestId("approve-blocked")).toContainText("لا يعتمد المعدّ مخرجه");
+    // V1 C4: a sharia consultant who did not prepare it approves, with the advisor's signature (in the editor)
     const ops = await as(browser, "ops");
-    await go(ops, `/admin/requests/${willReq}`);
-    await ex(ops.getByTestId("next-step-link")).toContainText("سجّل رأي المختص في 1 من الفحوص ثم اعتمد (يلزم توقيع المستشار)");
+    const sh = await as(browser, "csharia");
     await go(ops, `/admin/requests/${willReq}/outputs/${o.id}`);
+    await ex(ops.getByTestId("approve-blocked")).toContainText("يعتمد هذا المخرج مستشار من التخصص الشرعي");
+    await go(sh, `/admin/requests/${willReq}`);
+    await ex(sh.getByTestId("next-step-link")).toContainText("سجّل رأي المختص في 1 من الفحوص ثم اعتمد (يلزم توقيع المستشار)");
+    await go(sh, `/admin/requests/${willReq}/outputs/${o.id}`);
     // approval waits for the specialist's finding on the ruling the platform cannot decide
-    await ex(ops.getByTestId("approve-blocked")).toContainText("بانتظار رأي المختص");
-    const third = ops.getByTestId("check-third_legal");
+    await ex(sh.getByTestId("approve-blocked")).toContainText("بانتظار رأي المختص");
+    const third = sh.getByTestId("check-third_legal");
     await third.getByText("سجّل رأي المختص").click();
     await third.locator('select[name="status"]').selectOption("verified");
     await third.locator('textarea[name="note"]').fill("الوصايا دون الثلث ولا وصية لوارث (اختبار آلي).");
     await third.getByRole("button", { name: "سجّل الرأي" }).click();
-    await ex(ops.getByText("سُجّل رأي المختص في الفحص.")).toBeVisible();
-    await go(ops, `/admin/requests/${willReq}/outputs/${o.id}`);
-    await ops.getByLabel("التوقيع: اسم المستشار وصفته").fill("مستشار تجريبي — مستشار شرعي");
-    await ops.getByRole("button", { name: "اعتمد المخرج" }).click();
-    await ex(ops.getByText(/معتمد — النسخة 2/)).toBeVisible();
+    await ex(sh.getByText("سُجّل رأي المختص في الفحص.")).toBeVisible();
+    await go(sh, `/admin/requests/${willReq}/outputs/${o.id}`);
+    await sh.getByLabel("التوقيع: اسم المستشار وصفته").fill("مستشار تجريبي — مستشار شرعي");
+    await sh.getByRole("button", { name: "اعتمد المخرج" }).click();
+    await ex(sh.getByText(/معتمد — النسخة 2/)).toBeVisible();
     const [v2] = await sql<{ sections: unknown }>("select sections from output_versions where output_id = $1 and version = 2", [o.id]);
     expect(JSON.stringify(v2.sections)).toContain("(تعديل بشري)");
 

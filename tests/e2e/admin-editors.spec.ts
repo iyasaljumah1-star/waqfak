@@ -2,7 +2,9 @@ import "dotenv/config";
 import { mkdirSync } from "node:fs";
 import { Client } from "pg";
 import { expect, test, type Page } from "@playwright/test";
-import { demo, loginAs } from "./helpers";
+import { demo, loginAs, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /** Cleanup with the owner connection (removes only rows this spec created). */
 async function sql(text: string, params: unknown[] = []) {

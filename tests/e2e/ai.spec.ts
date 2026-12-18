@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { demo, loginAs } from "./helpers";
+import { demo, loginAs, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 const A = () => demo().waqfs.A;
 const B = () => demo().waqfs.B;

@@ -238,11 +238,13 @@ function Answer({ r }: { r: AskResult }) {
           <Info aria-hidden className="size-3.5 shrink-0" />
           {r.disclosure}
         </p>
-        <button type="button" aria-expanded={open} aria-controls={srcId} onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1 font-medium text-ink hover:underline">
-          <BookOpen aria-hidden className="size-3.5" />
-          {open ? "إخفاء المصادر" : "عرض المصادر"}
-          {r.citations.length ? <span className="tabular">({r.citations.length})</span> : null}
-        </button>
+        {r.citations.length ? (
+          <button type="button" aria-expanded={open} aria-controls={srcId} onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1 font-medium text-ink hover:underline">
+            <BookOpen aria-hidden className="size-3.5" />
+            {open ? "إخفاء المصادر" : "عرض المصادر"}
+            <span className="tabular">({r.citations.length})</span>
+          </button>
+        ) : null}
         <div className="ms-auto flex items-center gap-1">
           {fb === "helpful" || fb === "not_helpful" ? (
             <span role="status">شكرًا، سجلنا تقييمك.</span>

@@ -15,6 +15,7 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1366, height: 900 } } },
-    { name: "mobile", use: { ...devices["Pixel 7"] } },
+    // V1 C6: the per-service cycles run once, on desktop (the mobile project runs the platform-specific specs)
+    { name: "mobile", use: { ...devices["Pixel 7"] }, testIgnore: /cycles\.spec\.ts$/ },
   ],
 });

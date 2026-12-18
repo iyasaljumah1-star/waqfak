@@ -2,7 +2,9 @@ import "dotenv/config";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { Client } from "pg";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { demo, loginAs, isSignedIn } from "./helpers";
+import { demo, loginAs, isSignedIn, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Scenario 4 — beneficiary portal on waqf B: the beneficiary sees only their own record, entitlement and payments,

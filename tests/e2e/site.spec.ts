@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { uniquePhone } from "./helpers";
+import { uniquePhone, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Public website E2E: home (no horizontal scroll), services → detail → request CTA, library article,

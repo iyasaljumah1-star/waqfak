@@ -2,7 +2,9 @@ import "dotenv/config";
 import { existsSync, mkdirSync } from "node:fs";
 import { Client } from "pg";
 import { expect, test, type Browser, type BrowserContext } from "@playwright/test";
-import { demo, loginAs, isSignedIn } from "./helpers";
+import { demo, loginAs, isSignedIn, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /** Test cleanup with global access (removes only rows this spec created). */
 async function sysQuery(text: string, params: unknown[] = []) {

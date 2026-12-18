@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { expect as baseExpect, test, type Browser, type Page } from "@playwright/test";
-import { demo, loginAs, uniquePhone, isSignedIn } from "./helpers";
+import { demo, loginAs, uniquePhone, isSignedIn, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 // The dev server runs on 2 CPUs next to other suites: server actions can take several seconds.
 const expect = baseExpect.configure({ timeout: 20_000 });

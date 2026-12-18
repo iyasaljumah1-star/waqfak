@@ -1,7 +1,9 @@
 import "dotenv/config";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Unified request page, end to end on real records:

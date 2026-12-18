@@ -1,7 +1,9 @@
 import "dotenv/config";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * The two request paths, end to end on real records (the registered-waqf path — G09 on waqf C with its file's data — is

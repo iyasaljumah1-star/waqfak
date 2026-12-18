@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, passWaqfData, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * The full request lifecycle on the new chain:

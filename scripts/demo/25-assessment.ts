@@ -1,5 +1,5 @@
 /**
- * Demo: one completed basic assessment for waqf A (by the demo nazir), answered with a deterministic
+ * Demo: one completed and reviewed basic assessment for waqf A (by the demo nazir), answered with a deterministic
  * mid-maturity profile so results, flags and recommendations exist out of the box. Fictional data.
  * Idempotent: skips if waqf A already has a completed assessment.
  */
@@ -49,4 +49,7 @@ export default async function seed(tx: Tx, ctx: DemoCtx) {
   }
   if (rows.length) await tx.insert(s.assessmentAnswers).values(rows);
   await computeAndPersist(tx, a.id, { userId: ctx.users.nazir });
+  // V1 C7: the demonstration assessment is shown as reviewed (by the demo administrator), so that what a client sees of
+  // it does not depend on another test having reviewed it first; the review flow itself is tested by assessment.spec
+  await tx.update(s.assessments).set({ status: "published", reviewedBy: ctx.users.admin, reviewedAt: new Date() }).where(eq(s.assessments.id, a.id));
 }

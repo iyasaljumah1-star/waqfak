@@ -2,7 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, passWaqfData, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Output quality order — W01 (case of OUT-000004: the client answered «no waqf after death» while the bequests table
@@ -366,8 +368,9 @@ test.describe.serial("output quality: conflicts, checks, deficiency list, stages
     await emp.getByRole("button", { name: "أرسلها للمراجعة والاعتماد" }).click();
     await ex.poll(async () => (await out(outputId)).status).toBe("in_review");
 
-    // ── review: approval waits for the specialist's findings ──
-    const ops = await as(browser, "ops");
+    // ── review: approval waits for the specialist's findings (V1 C4: the reviewer of an independent sharia output is a
+    // sharia consultant; «ops» below is that reviewer) ──
+    const ops = await as(browser, "csharia");
     await go(ops, page);
     await ex(ops.getByTestId("approve-blocked")).toContainText("بانتظار رأي المختص");
     await ex(ops.getByTestId("output-stage")).toHaveAttribute("data-stage", "in_review");

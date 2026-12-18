@@ -1,7 +1,9 @@
 import "dotenv/config";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { demo, loginAs, isSignedIn } from "./helpers";
+import { demo, loginAs, isSignedIn, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Scenario 3 — board meeting lifecycle on waqf C, across four browser contexts:

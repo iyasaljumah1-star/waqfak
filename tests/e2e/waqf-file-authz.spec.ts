@@ -1,7 +1,9 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
 import { readFileSync } from "node:fs";
-import { demo, loginAs, uniquePhone } from "./helpers";
+import { demo, loginAs, uniquePhone, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Who may change a waqf file, tested on the server actions themselves (direct POSTs with each role's session, as a

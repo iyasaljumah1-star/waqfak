@@ -1,6 +1,8 @@
 import { expect as baseExpect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { demo, loginAs, uniquePhone, passWaqfData, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, uniquePhone, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /** Same flow as helpers.signup, with waits sized for a busy dev server (the shared helper uses 5s URL waits). */
 async function signupSlow(page: Page, name: string) {

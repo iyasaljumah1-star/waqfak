@@ -3196,8 +3196,11 @@ BEGIN
   RAISE EXCEPTION 'V1: an independent % output is approved by a consultant of that specialty (or through the override, with its justification in the audit trail)', NEW.specialty USING ERRCODE = 'check_violation';
 END $$;
 REVOKE ALL ON FUNCTION v1_output_specialty_guard() FROM PUBLIC;
+-- named «zz_…» so that it runs after the existing approval guards (output_guard and the basis guard keep their own
+-- refusals first); the order does not change what is refused
 DROP TRIGGER IF EXISTS a0_v1_output_specialty ON outputs;
-CREATE TRIGGER a0_v1_output_specialty BEFORE UPDATE OF status ON outputs FOR EACH ROW EXECUTE FUNCTION v1_output_specialty_guard();
+DROP TRIGGER IF EXISTS zz_v1_output_specialty ON outputs;
+CREATE TRIGGER zz_v1_output_specialty BEFORE UPDATE OF status ON outputs FOR EACH ROW EXECUTE FUNCTION v1_output_specialty_guard();
 
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,

@@ -3,6 +3,7 @@
  * references & requirements, services, packages, templates, settings, feature flags, holidays, content.
  * Runs with the owner role (bypasses RLS). Demo data is separate: scripts/seed-demo.ts.
  */
+import { MANUAL_OBLIGATION } from "../src/server/modules/compliance/manual";
 import "dotenv/config";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -96,6 +97,9 @@ async function seedCompliance() {
       status: "published", verificationStatus: o.verification ?? "verified", notes: o.notes ?? null,
     }).onConflictDoNothing();
   }
+  // the generic definition behind a manager's one-off obligations (compliance/manual.ts): reference data, created here,
+  // because a client's session may not create an obligation definition (row security) — found by V1 C7's isolated run
+  await db.insert(s.obligations).values(MANUAL_OBLIGATION).onConflictDoNothing();
   for (const p of PENALTIES) {
     await db.insert(s.penaltySchedule).values({ ...p, largeText: null, mediumText: null, smallText: null, maxFine: 500000, notes: PENALTY_NOTE, verificationStatus: "pending_verification" }).onConflictDoNothing();
   }

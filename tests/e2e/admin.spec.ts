@@ -1,5 +1,7 @@
 import { expect as baseExpect, test, type Browser, type Page } from "@playwright/test";
-import { demo, loginAs } from "./helpers";
+import { demo, loginAs, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 // The dev server compiles each route on first visit; allow for it.
 const expect = baseExpect.configure({ timeout: 30_000 });

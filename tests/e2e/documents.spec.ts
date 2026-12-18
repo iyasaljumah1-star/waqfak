@@ -4,7 +4,9 @@ import path from "node:path";
 import { Client } from "pg";
 import { existsSync } from "node:fs";
 import { expect, test, request as pwRequest, type Browser, type Page } from "@playwright/test";
-import { demo, loginAs } from "./helpers";
+import { demo, loginAs, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 const minimalPdf = (label: string) =>
   Buffer.from(

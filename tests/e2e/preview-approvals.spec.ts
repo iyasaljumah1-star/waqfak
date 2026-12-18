@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, passWaqfData, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Owner's corrective order (15 Oct 2026): previews of every output at every stage, and direct approval by the system
@@ -259,29 +261,36 @@ test.describe.serial("previews of every output, and direct approval by the syste
     await go(emp, `/admin/requests/${reqId}/outputs/${outputId}`);
     await ex(emp.getByRole("button", { name: "اعتمد المخرج" })).toHaveCount(0);
 
-    // 8) ops (no direct approval) who edits the output becomes a preparer and may not approve it — refused by the server too
+    // 8) V1 C4 (decision د5): an independent finance output is approved by a finance consultant — not by operations, not
+    // by the system administrator (direct approval does not override the specialty), and never by one of its preparers
     const ops = await as(browser, "ops");
     await go(ops, `/admin/requests/${reqId}/outputs/${outputId}`);
-    await ex(ops.getByRole("button", { name: "اعتمد المخرج" })).toBeVisible(); // not a preparer yet
-    await sql("update outputs set submitted_by = $1 where id = $2", [U().ops.id, outputId]); // ops submitted it in another tab
-    await ops.getByLabel("التوقيع: اسم المستشار وصفته").fill("مستشار مالي (اختبار آلي)");
-    await ops.getByRole("button", { name: "اعتمد المخرج" }).click();
-    await ex(ops.getByText("هذا المخرج يتطلب اعتمادًا مستقلًا").first()).toBeVisible();
+    await ex(ops.getByRole("button", { name: "اعتمد المخرج" })).toHaveCount(0);
+    await ex(ops.getByTestId("approve-blocked")).toContainText("يعتمد هذا المخرج مستشار من التخصص المالي");
+    await go(admin, `/admin/requests/${reqId}/outputs/${outputId}`);
+    await ex(admin.getByTestId("approve-blocked")).toContainText("يعتمد هذا المخرج مستشار من التخصص المالي");
+    const cf = await as(browser, "cfinance");
+    await go(cf, `/admin/requests/${reqId}/outputs/${outputId}`);
+    await ex(cf.getByRole("button", { name: "اعتمد المخرج" })).toBeVisible(); // not a preparer yet
+    await sql("update outputs set submitted_by = $1 where id = $2", [U().cfinance.id, outputId]); // the consultant submitted it in another tab
+    await cf.getByLabel("التوقيع: اسم المستشار وصفته").fill("مستشار مالي (اختبار آلي)");
+    await cf.getByRole("button", { name: "اعتمد المخرج" }).click();
+    await ex(cf.getByText("لا يعتمد المعدّ مخرجه").first()).toBeVisible();
     expect(await outStatus(outputId)).toBe("in_review");
-    await go(ops, `/admin/requests/${reqId}/outputs/${outputId}`);
-    await ex(ops.getByTestId("approve-blocked")).toContainText("يتطلب اعتمادًا مستقلًا");
+    await go(cf, `/admin/requests/${reqId}/outputs/${outputId}`);
+    await ex(cf.getByTestId("approve-blocked")).toContainText("لا يعتمد المعدّ مخرجه");
     await sql("update outputs set submitted_by = $1 where id = $2", [U().emp1.id, outputId]);
 
-    // 7) the administrator approves the employee's work; the assignment stays as it is
-    await go(admin, `/admin/requests/${reqId}/outputs/${outputId}`);
-    await admin.getByLabel("التوقيع: اسم المستشار وصفته").fill("مستشار مالي (اختبار آلي)");
-    await admin.getByRole("button", { name: "اعتمد المخرج" }).click();
+    // 7) the finance consultant approves the employee's work; the assignment stays as it is
+    await go(cf, `/admin/requests/${reqId}/outputs/${outputId}`);
+    await cf.getByLabel("التوقيع: اسم المستشار وصفته").fill("مستشار مالي (اختبار آلي)");
+    await cf.getByRole("button", { name: "اعتمد المخرج" }).click();
     await ex.poll(() => outStatus(outputId)).toBe("approved");
     const [appr] = await sql<{ approved_by: string; self_approved: boolean; a: string }>("select o.approved_by, o.self_approved, r.assigned_to_user_id as a from outputs o join service_requests r on r.id = o.request_id where o.id = $1", [outputId]);
-    expect(appr).toEqual({ approved_by: U().admin.id, self_approved: false, a: U().emp1.id });
+    expect(appr).toEqual({ approved_by: U().cfinance.id, self_approved: false, a: U().emp1.id });
     const aud = await lastAudit<{ version: number }>("outputs.approve", outputId);
-    expect(aud.actor_user_id).toBe(U().admin.id);
-    expect(aud.actor_roles).toContain("super_admin");
+    expect(aud.actor_user_id).toBe(U().cfinance.id);
+    expect(aud.actor_roles).toContain("consultant_finance");
     expect(aud.after.version).toBe(4);
 
     // Word file: the request's document is previewed as text (sandboxed HTML), not downloaded blind

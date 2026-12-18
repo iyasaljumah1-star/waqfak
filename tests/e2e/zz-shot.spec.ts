@@ -1,5 +1,7 @@
 import { test } from "@playwright/test";
-import { loginAs } from "./helpers";
+import { loginAs, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 const ids = (process.env.SHOT_IDS ?? "").split(",");
 test("shots", async ({ page }) => {
   test.setTimeout(240_000);

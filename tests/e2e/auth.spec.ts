@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { login, signup } from "./helpers";
+import { login, signup, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 test("sign up, log out, log back in", async ({ page }) => {
   const phone = await signup(page, "سارة الاختبار");

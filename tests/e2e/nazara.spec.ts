@@ -2,7 +2,9 @@ import "dotenv/config";
 import { mkdirSync } from "node:fs";
 import { Client } from "pg";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { demo, loginAs, signup, passWaqfData, INTAKE_SUBMIT } from "./helpers";
+import { demo, loginAs, signup, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Corporate nazara (Waqfak as legal-entity nazir) and account administration, end to end:

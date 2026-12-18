@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { expect as baseExpect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, uniquePhone } from "./helpers";
+import { demo, loginAs, uniquePhone, isolateSpec } from "./helpers";
+
+isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
 /**
  * Customer-journey order — the 22 scenarios, end to end through the real UI, on synthetic data only.
