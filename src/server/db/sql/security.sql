@@ -3076,6 +3076,43 @@ CREATE POLICY audit_auth_events ON audit_logs AS RESTRICTIVE FOR SELECT TO waqfa
   waqf_id IS NOT NULL OR NOT (action LIKE 'auth.%' OR action LIKE 'user.mfa%' OR action LIKE 'admin.user.mfa%') OR app_is_system()
   OR actor_user_id = app_current_user() OR (app_holds('admin.audit') AND app_bound_mfa()));
 
+-- ═════════════ V1 (owner's decisions of 2026-12-18, C2/C3): the engine and the fiqh reading are inert ═════════════
+-- The tables stay (the cumulative policies above reference them) but nothing new is written to them, whatever the role
+-- or the code path: no request is processed by the engine, no processing job or engine block is created, no output
+-- version carries an engine-written block, and nothing goes to fiqh_leanings. Lifting any of these needs the owner's
+-- separate decision and a migration that drops the trigger. The triggers are named «a0_…» so that they fire before
+-- every other trigger on the table (PostgreSQL fires them in name order) and the refusal names V1.
+CREATE OR REPLACE FUNCTION v1_refuse_engine_mode() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF NEW.processing_mode = 'engine' AND (TG_OP = 'INSERT' OR OLD.processing_mode IS DISTINCT FROM 'engine') THEN
+    RAISE EXCEPTION 'V1: requests are not processed by the engine' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS a0_v1_no_engine_mode ON service_requests;
+CREATE TRIGGER a0_v1_no_engine_mode BEFORE INSERT OR UPDATE OF processing_mode ON service_requests FOR EACH ROW EXECUTE FUNCTION v1_refuse_engine_mode();
+
+CREATE OR REPLACE FUNCTION v1_refuse_insert() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'V1: % is inert (no new rows)', TG_TABLE_NAME USING ERRCODE = 'check_violation';
+END $$;
+DROP TRIGGER IF EXISTS a0_v1_inert ON processing_jobs;
+CREATE TRIGGER a0_v1_inert BEFORE INSERT ON processing_jobs FOR EACH ROW EXECUTE FUNCTION v1_refuse_insert();
+DROP TRIGGER IF EXISTS a0_v1_inert ON engine_blocks;
+CREATE TRIGGER a0_v1_inert BEFORE INSERT ON engine_blocks FOR EACH ROW EXECUTE FUNCTION v1_refuse_insert();
+DROP TRIGGER IF EXISTS a0_v1_inert ON fiqh_leanings;
+CREATE TRIGGER a0_v1_inert BEFORE INSERT ON fiqh_leanings FOR EACH ROW EXECUTE FUNCTION v1_refuse_insert();
+
+CREATE OR REPLACE FUNCTION v1_refuse_engine_blocks() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF jsonb_path_exists(NEW.sections, '$[*].blocks[*] ? (@.by == "engine")') THEN
+    RAISE EXCEPTION 'V1: an output version carries no engine-written block' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS a0_v1_no_engine_blocks ON output_versions;
+CREATE TRIGGER a0_v1_no_engine_blocks BEFORE INSERT OR UPDATE OF sections ON output_versions FOR EACH ROW EXECUTE FUNCTION v1_refuse_engine_blocks();
+
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,
 -- and pg_temp — the caller's own temporary schema — is searched FIRST unless it is named. A definer function with

@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
 import { withSystem, type Tx } from "@/server/db";
 import { featureFlags, processingJobs, settings } from "@/server/db/schema";
 import { backoffMs, safeError } from "./pure";
+import { V1_ENGINE_CLOSED } from "@/server/v1/scope";
 
 /**
  * The processing queue (PostgreSQL). A job is picked with FOR UPDATE SKIP LOCKED, so the web process and the
@@ -12,6 +13,8 @@ import { backoffMs, safeError } from "./pure";
 
 /** Whether new requests of a service are processed by the engine: flag «engine.enabled» and setting «engine.services». */
 export async function engineEnabledFor(tx: Tx, code: string): Promise<boolean> {
+  // V1 (C3): never, whatever the flag and the setting say (the database refuses it too)
+  if (V1_ENGINE_CLOSED) return false;
   const [f] = await tx.select({ on: featureFlags.enabled }).from(featureFlags).where(eq(featureFlags.key, "engine.enabled")).limit(1);
   if (!f?.on) return false;
   const [s] = await tx.select({ v: settings.value }).from(settings).where(eq(settings.key, "engine.services")).limit(1);
@@ -20,6 +23,7 @@ export async function engineEnabledFor(tx: Tx, code: string): Promise<boolean> {
 
 /** Queues processing for a request (idempotent: an active job for the request absorbs the new one). */
 export async function enqueueProcessing(tx: Tx, p: { requestId: string; waqfId: string | null; reason: string; requestedBy?: string | null; instruction?: string | null; kind?: "process" | "verify"; delayMs?: number }) {
+  if (V1_ENGINE_CLOSED) throw new Error("V1: the engine is closed");
   await tx.insert(processingJobs).values({
     requestId: p.requestId, waqfId: p.waqfId, reason: p.reason, requestedBy: p.requestedBy ?? null, instruction: p.instruction ?? null,
     kind: p.kind ?? "process", runAfter: new Date(Date.now() + (p.delayMs ?? 0)),

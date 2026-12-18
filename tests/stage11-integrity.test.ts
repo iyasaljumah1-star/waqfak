@@ -71,11 +71,12 @@ describe.skipIf(!enabled)("stage 11 C — database (development)", () => {
     }
   });
 
-  it("the application role cannot read, add, change or remove the engine registry; the system adds only", async () => {
+  it("the application role cannot read, add, change or remove the engine registry; in V1 the system adds nothing either", async () => {
     const row = [randomUUID().replace(/-/g, ""), "a".repeat(64), randomUUID(), "model"];
     expect((await tryQ(app, `insert into engine_blocks (binding, text_sha256, run_id, writer) values ($1, $2, $3, $4)`, row)).err).toMatch(/permission denied/);
     expect((await tryQ(app, `select 1 from engine_blocks limit 1`)).err).toMatch(/permission denied/);
-    expect((await tryQ(sys, `insert into engine_blocks (binding, text_sha256, run_id, writer) values ($1, $2, $3, $4)`, row)).ok).toBe(true);
+    // V1 (C3): the registry is inert — not even the system login adds to it
+    expect((await tryQ(sys, `insert into engine_blocks (binding, text_sha256, run_id, writer) values ($1, $2, $3, $4)`, row)).err).toMatch(/V1: engine_blocks is inert/);
     expect((await tryQ(sys, `update engine_blocks set writer = 'template' where binding = $1`, [row[0]])).err).toMatch(/permission denied/);
     expect((await tryQ(sys, `delete from engine_blocks where binding = $1`, [row[0]])).err).toMatch(/permission denied/);
   });
@@ -87,7 +88,7 @@ describe.skipIf(!enabled)("stage 11 C — database (development)", () => {
     for (const x of q) expect((await tryQ(app, x)).err, x).toMatch(/permission denied/);
   });
 
-  it("the gate: an engine block must be in the registry; relabelled engine text is refused; an empty run is refused", async () => {
+  it("the gate: an engine block must be in the registry (which V1 keeps empty); an empty run is refused", async () => {
     const { specialistBinding, blockTextSha } = await import("../src/server/modules/outputs/binding");
     const run = randomUUID();
     const text = `نص كتبه المحرك للاختبار ${randomUUID()}`;
@@ -96,13 +97,12 @@ describe.skipIf(!enabled)("stage 11 C — database (development)", () => {
     const errs = async (blocks: unknown[]) => (await sys.query(`select specialist_block_errors($1::jsonb) n`, [JSON.stringify([{ key: "s", title: "s", blocks }])])).rows[0].n as number;
     // a block labelled as the engine's that the engine never wrote (written from a request, with a valid binding)
     expect(await errs([block])).toBe(1);
-    await sys.query(`insert into engine_blocks (binding, text_sha256, run_id, writer) values ($1, $2, $3, 'template')`, [block.binding, blockTextSha(text), run]);
-    expect(await errs([block])).toBe(0);
-    // the engine's text relabelled as a person's, as a template of another run, or re-spaced
-    expect(await errs([{ type: "specialist", text, by: "person", prompt: "" }])).toBe(1);
-    expect(await errs([{ type: "specialist", text: text.replace(/ /g, "  "), by: "human", prompt: "" }])).toBe(1);
+    // V1 (C3): the engine cannot register its text, so a block labelled as the engine's is refused whatever its binding
+    expect((await tryQ(sys, `insert into engine_blocks (binding, text_sha256, run_id, writer) values ($1, $2, $3, 'template')`, [block.binding, blockTextSha(text), run])).err).toMatch(/V1: engine_blocks is inert/);
+    expect(await errs([block])).toBe(1);
     const other = { ...b, runId: randomUUID() };
     expect(await errs([{ ...other, binding: specialistBinding(other as never) }])).toBe(1);
+    // and no output version may hold it at all (security.sql «V1»): checked in tests/v1-scope.test.ts
     // a person's own text is not affected
     expect(await errs([{ type: "specialist", text: "نص كتبه المختص بنفسه", by: "person", prompt: "" }])).toBe(0);
     // an empty run id

@@ -122,12 +122,13 @@ describe.skipIf(!DEV || !/waqfak_dev/.test(DEV))("N9-9 — the database guard an
       const b = engine({ basis: [bas(C3), bas(C1), bas(C2), bas(C1)], runId: RUN });
       const db = await c.query(`select encode(sha256(convert_to($1, 'UTF8')), 'hex') as h`, [bindingInput(b)]);
       expect(db.rows[0].h).toBe(b.binding);
-      // not written by the engine (no record of it): refused, then accepted once the engine's record is there
+      // not written by the engine (no record of it): refused; and in V1 (C3) the engine's record cannot be made at all
       expect(await errs(c, [sec(b)])).toBe(1);
-      await register(c, b);
-      return errs(c, [sec(b)]);
+      const reg = await register(c, b).then(() => "registered", (e: Error) => e.message);
+      expect(reg).toMatch(/V1: engine_blocks is inert/);
+      return 1;
     });
-    expect(n).toBe(0);
+    expect(n).toBe(1);
   });
 
   it("the database counts every tampered block the server refuses", async () => {
@@ -149,22 +150,24 @@ describe.skipIf(!DEV || !/waqfak_dev/.test(DEV))("N9-9 — the database guard an
     for (const [k, v] of Object.entries(out)) expect(v, k).toBe(1);
   });
 
-  it("a full approval: refused for an engine text that lost its references; allowed for a consistent template text", async () => {
+  it("V1: an output version holding any engine-written block is refused; a person's text is approved", async () => {
     const run = (b: SpecialistBlock) => inTx(async (c) => {
-      if (b.binding && b.runId === RUN) await register(c, b);
       const req = (await c.query(`select id from service_requests order by created_at limit 1`)).rows[0]?.id;
       if (!req) return "no request in the development database";
       const o = (await c.query(`insert into outputs (number, request_id, output_key, title, specialty, review_policy, status) values ('TEST-N99-' || substr(md5(random()::text), 1, 6), $1, 'test:n9-9', 'مخرج اختبار', 'legal', 'none', 'draft') returning id`, [req])).rows[0].id;
-      await c.query(`insert into output_versions (output_id, request_id, version, origin, sections, gaps) values ($1, $2, 1, 'generated', $3::jsonb, '[]'::jsonb)`, [o, req, JSON.stringify([sec(b)])]);
+      try {
+        await c.query(`insert into output_versions (output_id, request_id, version, origin, sections, gaps) values ($1, $2, 1, 'generated', $3::jsonb, '[]'::jsonb)`, [o, req, JSON.stringify([sec(b)])]);
+      } catch (e) { return `version refused: ${(e as Error).message}`; }
       try {
         await c.query(`update outputs set current_version = 1, status = 'approved', approved_version = 1 where id = $1`, [o]);
         return "approved";
       } catch (e) { return `refused: ${(e as Error).message}`; }
     });
     const lost = await run({ ...engine({ runId: RUN }), refs: [], basis: [] });
-    expect(lost).toMatch(/refused: output_guard/);
+    expect(lost).toMatch(/version refused: V1: an output version carries no engine-written block/);
     const template = engine({ writer: "template", refs: [], basis: [], text: "نص من القالب.", dossierId: undefined, runId: RUN });
-    const ok = await run(template);
-    expect(ok).toBe("approved");
+    expect(await run(template)).toMatch(/version refused: V1/);
+    const person = { type: "specialist", prompt: "x", text: "نص كتبه المختص بنفسه.", by: "person" } as SpecialistBlock;
+    expect(await run(person)).toBe("approved");
   });
 });

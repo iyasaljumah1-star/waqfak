@@ -11,6 +11,8 @@ import { approveOutput, generateOutput, returnOutput, reviseOutput, saveOutputEd
 import { approvalCheck, ORIGIN_LABEL, OUTPUT_STATUS_LABEL, OUTPUT_STATUS_TONE } from "@/server/modules/outputs/pure";
 import { separationFor } from "@/server/modules/approvals/policy";
 import { SectionView } from "@/components/outputs/section-view";
+import { V1_CLOSED_MESSAGE } from "@/server/v1/scope";
+import { RetrievalPanel } from "@/components/outputs/retrieval-panel";
 import { outputPageData } from "@/server/modules/outputs/queries";
 import { serviceForm } from "@/server/modules/requests/intake/server";
 import { ChecksPanel, ConflictsPanel, OfficialPanel, ReferencesPanel, RequirementsPanel, StagePanel, SummaryPanel, WordDiff } from "@/components/outputs/quality-panels";
@@ -21,7 +23,7 @@ const WAQF_KEY_AR: Record<string, string> = { name: "اسم الوقف", deedNo:
 const short = (v: string | null) => (v === null ? "—" : v.length > 120 ? `${v.slice(0, 120)}…` : v);
 const fid = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
-export default async function OutputPage({ params, searchParams }: { params: Promise<{ id: string; outputId: string }>; searchParams: Promise<{ v?: string; a?: string; b?: string }> }) {
+export default async function OutputPage({ params, searchParams }: { params: Promise<{ id: string; outputId: string }>; searchParams: Promise<{ v?: string; a?: string; b?: string; kq?: string }> }) {
   const { id, outputId } = await params;
   const sp = await searchParams;
   const auth = await requireStaff("admin.access");
@@ -194,8 +196,7 @@ export default async function OutputPage({ params, searchParams }: { params: Pro
             <div className="space-y-3">
               {rc.req.processingMode === "engine" ? (
                 <div className="space-y-2 text-[14px]" data-testid="engine-output-note">
-                  <p>هذا مخرج أعدّته المنصة آليًا. التعديل هنا محفوظ في سجل النسخ؛ أما إعادة التحقق والإحالة والاعتماد النهائي فمن شاشة المراجعة والاعتماد.</p>
-                  <Link href={`/admin/review/${id}`} className="font-medium text-ink underline">افتح شاشة المراجعة والاعتماد النهائي</Link>
+                  <p>{V1_CLOSED_MESSAGE}</p>
                 </div>
               ) : null}
               {rc.req.processingMode !== "engine" && canDeliver && d.isCurrent && (o.status === "draft" || o.status === "returned") ? (
@@ -268,6 +269,7 @@ export default async function OutputPage({ params, searchParams }: { params: Pro
               <ul className="space-y-1 text-[13px]">{current.sources.map((x) => <li key={x.code}>{x.label} <span className="text-muted">({x.status === "verified" ? "من ملفات المشروع" : x.status === "pending_verification" ? "بانتظار التحقق" : "تعريف داخلي"})</span></li>)}</ul>
             </Panel>
           ) : null}
+          <RetrievalPanel auth={auth} service={rc.service.code} q={sp.kq} hiddenParams={{ v: sp.v, a: sp.a, b: sp.b }} />
         </aside>
       </div>
     </div>

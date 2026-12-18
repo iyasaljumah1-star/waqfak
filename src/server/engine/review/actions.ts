@@ -1,6 +1,7 @@
 "use server";
 
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { V1_CLOSED_MESSAGE, V1_ENGINE_CLOSED } from "@/server/v1/scope";
 import { after } from "next/server";
 import { z } from "zod";
 import { deliverables, outputs, requestStages, serviceRequests, tasks } from "@/server/db/schema";
@@ -50,6 +51,7 @@ const approveSchema = z.object({
  * replace it.
  */
 export async function finalApprove(_: ActionState, fd: FormData): Promise<ActionState> {
+  if (V1_ENGINE_CLOSED) return { error: V1_CLOSED_MESSAGE }; // V1 (C3): the engine screen is closed
   const r = parseForm(approveSchema, fd);
   if ("state" in r) return r.state;
   const d = r.data;
@@ -106,6 +108,7 @@ const regenSchema = z.object({ id: uuid, instruction: z.string().trim().min(10, 
 
 /** Regenerates the output with the administrator's written guidance (recorded on the run that uses it). */
 export async function regenerateWithInstruction(_: ActionState, fd: FormData): Promise<ActionState> {
+  if (V1_ENGINE_CLOSED) return { error: V1_CLOSED_MESSAGE }; // V1 (C3): the engine screen is closed
   const r = parseForm(regenSchema, fd);
   if ("state" in r) return r.state;
   const res = await userAction(async (c) => {
@@ -124,6 +127,7 @@ const idSchema = z.object({ id: uuid });
 
 /** Reopens the outputs for a direct edit in the output editor (they leave «awaiting approval»; versions are kept). */
 export async function reopenForEdit(_: ActionState, fd: FormData): Promise<ActionState> {
+  if (V1_ENGINE_CLOSED) return { error: V1_CLOSED_MESSAGE }; // V1 (C3): the engine screen is closed
   const r = parseForm(idSchema, fd);
   if ("state" in r) return r.state;
   return userAction(async (c) => {
@@ -139,6 +143,7 @@ export async function reopenForEdit(_: ActionState, fd: FormData): Promise<Actio
 
 /** After an edit: the engine verifies the edited version (no regeneration) and hands it back for the final approval. */
 export async function verifyAfterEdit(_: ActionState, fd: FormData): Promise<ActionState> {
+  if (V1_ENGINE_CLOSED) return { error: V1_CLOSED_MESSAGE }; // V1 (C3): the engine screen is closed
   const r = parseForm(idSchema, fd);
   if ("state" in r) return r.state;
   const res = await userAction(async (c) => {
@@ -153,6 +158,7 @@ export async function verifyAfterEdit(_: ActionState, fd: FormData): Promise<Act
 
 /** Retries a processing that failed after its attempts (the history of the failed attempts stays). */
 export async function retryProcessing(_: ActionState, fd: FormData): Promise<ActionState> {
+  if (V1_ENGINE_CLOSED) return { error: V1_CLOSED_MESSAGE }; // V1 (C3): the engine screen is closed
   const r = parseForm(idSchema, fd);
   if ("state" in r) return r.state;
   const res = await userAction(async (c) => {
@@ -176,6 +182,7 @@ const corrSchema = z.object({ id: uuid, details: z.string().trim().min(10, "اك
  * an accepted correction produces a new version through a new review, never by editing the approved one.
  */
 export async function requestCorrection(_: ActionState, fd: FormData): Promise<ActionState> {
+  if (V1_ENGINE_CLOSED) return { error: V1_CLOSED_MESSAGE }; // V1 (C3): the engine screen is closed
   const r = parseForm(corrSchema, fd);
   if ("state" in r) return r.state;
   return userAction(async (c) => {
