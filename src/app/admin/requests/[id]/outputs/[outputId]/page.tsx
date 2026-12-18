@@ -12,7 +12,7 @@ import { approvalCheck, ORIGIN_LABEL, OUTPUT_STATUS_LABEL, OUTPUT_STATUS_TONE } 
 import { separationFor } from "@/server/modules/approvals/policy";
 import { SectionView } from "@/components/outputs/section-view";
 import { V1_CLOSED_MESSAGE } from "@/server/v1/scope";
-import { RetrievalPanel } from "@/components/outputs/retrieval-panel";
+import { RetrievalPanel } from "./retrieval-panel";
 import { outputPageData } from "@/server/modules/outputs/queries";
 import { serviceForm } from "@/server/modules/requests/intake/server";
 import { ChecksPanel, ConflictsPanel, OfficialPanel, ReferencesPanel, RequirementsPanel, StagePanel, SummaryPanel, WordDiff } from "@/components/outputs/quality-panels";

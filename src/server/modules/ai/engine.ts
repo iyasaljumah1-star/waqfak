@@ -6,15 +6,12 @@ import { ForbiddenError, loadWaqfAccess, type Auth } from "@/server/authz/contex
 import { audit } from "@/server/lib/audit";
 import { rateLimit } from "@/server/lib/rate-limit";
 import { UserError } from "../_shared";
-import { getIndex } from "./corpus";
 import { answerAssessment, answerMissingDocuments, answerObligations, answerRequests, type ContextAnswer } from "./context";
-import { isRegulatoryQuestion, regulatoryBasis } from "./regulatory";
 import { classifyIntent } from "./intents";
 import { classifyRefusal, maskPII } from "./safety";
 import { AI_DISCLOSURE, type AnswerBlock, type AskIntent, type AskResult, type Citation } from "./types";
 
 export const MAX_QUESTION = 500;
-const MIN_COVERAGE = 0.5;
 
 export class RateLimitedError extends Error {}
 
@@ -30,43 +27,18 @@ function blocksToText(blocks: AnswerBlock[]): string {
 }
 
 /**
- * A general question. The basis of any answer about what a regulation or the fiqh provides comes ONLY from the knowledge
- * engine and its citation policy (regulatory.ts) — and since telling such a question apart by its wording is not
- * reliable (independent review A1: 12 of 20 regulatory questions were missed by keywords), the policy is asked for
- * EVERY general question:
- *  - a sufficient, citable basis: the answer quotes it, with the policy's label;
- *  - otherwise the library's material may be shown, labelled as explanatory and never as a regulatory or sharia basis;
- *    and no model composes an answer from it (a composed answer reads as a ruling). A question recognised as asking
- *    for a ruling or a text says «المراجع غير كافية» first.
- * Returns null when nothing is relevant enough.
+ * V1 (owner's decisions of 2026-12-18, D4): the client assistant answers questions about the client's own account,
+ * waqf, requests and the related administrative services only. It retrieves no regulatory or fiqh text and quotes no
+ * library material: a general or regulatory or sharia question gets this fixed reply with links, never a retrieved
+ * passage. Knowledge-base retrieval is for the team only (the output page's side panel, under staff permissions).
  */
-async function knowledgeAnswer(question: string): Promise<(ContextAnswer & { provider: "local" | "external"; model: string | null }) | null> {
-  const index = await getIndex();
-  const hits = index.search(question, { limit: 6 }).filter((h) => h.coverage >= MIN_COVERAGE);
-  const basis = await regulatoryBasis(question).catch(() => ({ sufficient: false as const, reason: "المراجع غير كافية: تعذر البحث في قاعدة المعرفة." }));
-  if (basis.sufficient) {
-    const citations: Citation[] = basis.quotes.map((q, i) => ({ n: i + 1, kind: "reference", title: q.label, href: "/regulations", label: q.refCode, snippet: q.text.slice(0, 300) }));
-    const blocks: AnswerBlock[] = [{ type: "p", text: "هذه نصوص من مراجع معتمدة للاستشهاد في قاعدة المعرفة تتصل بسؤالك:" }];
-    for (const [i, q] of basis.quotes.entries()) blocks.push({ type: "quote", text: q.text, cite: i + 1 });
-    blocks.push({ type: "p", text: "هذا نقل للنص لا رأي في حالتك؛ وللرأي المهني اطلب استشارة موقّعة." });
-    return { provider: "local", model: null, citations, blocks };
-  }
-  const regulatory = isRegulatoryQuestion(question);
-  if (!hits.length && !regulatory) return null;
-  const blocks: AnswerBlock[] = [];
-  if (regulatory) blocks.push({ type: "p", text: `لم أجد في قاعدة المعرفة نصًا نظاميًا أو شرعيًا معتمدًا للاستشهاد يجيب عن سؤالك (${basis.reason}).` });
-  const picked = hits.slice(0, 3);
-  const citations: Citation[] = picked.map((h, i) => ({ n: i + 1, kind: h.doc.kind, title: h.doc.title, href: h.doc.href, label: h.doc.label, snippet: h.passage }));
-  if (picked.length) {
-    blocks.push({ type: "p", text: "مواد تعريفية منشورة في المنصة قد تفيدك، وليست سندًا نظاميًا أو شرعيًا:" });
-    for (const [i, h] of picked.entries()) blocks.push({ type: "quote", text: h.passage, cite: i + 1 });
-    blocks.push({ type: "p", text: "اقرأ المصدر كاملًا قبل أي قرار، فالاقتباس جزء منه فقط؛ وللرأي في حالتك اطلب استشارة موقّعة." });
-  } else blocks.push({ type: "p", text: "للرأي في حالتك اطلب استشارة موقّعة." });
-  return { provider: "local", model: null, citations, blocks };
-}
+const OUT_OF_SCOPE = (waqfId: string): AnswerBlock[] => [
+  { type: "p", text: "أجيب في هذه النسخة عن حسابك ووقفك وطلباتك والخدمات الإدارية المتصلة بها فقط، ولا أعرض نصوصًا نظامية أو شرعية ولا أفسرها. للأسئلة النظامية أو الشرعية الخاصة بحالتك اطلب استشارة يجيب عنها مختص." },
+  { type: "actions", items: [{ label: "اطلب استشارة", href: `/app/requests/new?service=C08&waqf=${waqfId}` }, { label: "حالة طلباتي", href: "/app/requests" }] },
+];
 
 const HELP_BLOCKS: AnswerBlock[] = [
-  { type: "p", text: "أجيبك من بيانات وقفك ومن المكتبة المنشورة في المنصة، وأذكر المصدر مع كل إجابة. يمكنك أن تسألني مثلًا:" },
+  { type: "p", text: "أجيبك من بيانات حسابك ووقفك وطلباتك، وأذكر المصدر مع كل إجابة. يمكنك أن تسألني مثلًا:" },
   {
     type: "list",
     items: [
@@ -74,7 +46,6 @@ const HELP_BLOCKS: AnswerBlock[] = [
       { text: "ملخص آخر تقييم لوقفك وأهم توصياته" },
       { text: "الوثائق الناقصة أو المنتهية" },
       { text: "حالة طلبات الخدمات" },
-      { text: "أسئلة عامة عن الأنظمة والحوكمة والنظارة، بإجابات مقتبسة من الأدلة المنشورة" },
     ],
   },
   { type: "p", text: "أجيب بإجابات آلية من المصادر المذكورة؛ وفي المسائل الشرعية والقانونية الخاصة بحالتك أحيلك إلى مستشار يصدر رأيًا مهنيًا موقّعًا." },
@@ -115,15 +86,7 @@ export async function ask(auth: Auth, waqfId: string, rawQuestion: string, meta:
         serviceHref: r.serviceCode ? `/app/requests/new?service=${r.serviceCode}&waqf=${waqfId}` : null,
         serviceLabel: r.serviceLabel,
       };
-      blocks = [];
-      if (r.category !== "evasion" && r.category !== "injection") {
-        const k = await knowledgeAnswer(question).catch(() => null);
-        if (k?.citations.length) {
-          citations = k.citations.slice(0, 2);
-          blocks.push({ type: "p", text: "مواد تعريفية عامة تفيدك قبل الاستشارة:" });
-          blocks.push({ type: "list", items: citations.map((c) => ({ text: c.title, href: c.href, meta: c.label, cite: c.n })) });
-        }
-      }
+      blocks = []; // V1 (D4): no retrieved or library material alongside a refusal
     } else {
       const it = classifyIntent(question);
       intent = it;
@@ -133,16 +96,8 @@ export async function ask(auth: Auth, waqfId: string, rawQuestion: string, meta:
       else if (it === "requests") ({ blocks, citations } = await answerRequests(auth, access));
       else if (it === "greeting" || it === "help") blocks = HELP_BLOCKS;
       else {
-        const k = await knowledgeAnswer(question);
-        if (k) {
-          ({ blocks, citations, provider, model } = k);
-        } else {
-          intent = "no_answer";
-          blocks = [
-            { type: "p", text: "لم أجد في المكتبة المنشورة مصدرًا يجيب عن سؤالك بدقة، وأجيب دائمًا من مصدر مذكور. جرّب صياغة أقصر بكلمات مفتاحية، أو تصفح المكتبة، أو اطلب رأي مختص." },
-            { type: "actions", items: [{ label: "تصفح المكتبة", href: "/library" }, { label: "الأسئلة الشائعة", href: "/faq" }, { label: "اطلب استشارة", href: `/app/requests/new?service=C08&waqf=${waqfId}` }] },
-          ];
-        }
+        intent = "no_answer";
+        blocks = OUT_OF_SCOPE(waqfId);
       }
     }
 

@@ -12,7 +12,6 @@ import { loadCatalog, unitsOf } from "../../src/server/knowledge/catalog";
 import { ingestUnits } from "../../src/server/knowledge/ingest";
 import { ordinalHeadingValue } from "../../src/server/knowledge/ordinals";
 import { readyRefCodes, retrieve, type RetrieveQuery, type RetrieveResult } from "../../src/server/knowledge/retrieve";
-import { regulatoryBasisIn } from "../../src/server/modules/ai/regulatory";
 import { sectionQuestion } from "../../src/server/knowledge/question";
 import { acceptRegistry, actorOf, asOwner, asUser, reviewEverything, reviewSource, testAdmin, testReviewer, testSession, TEST_ADMIN, TEST_REVIEWER } from "./cases";
 
@@ -272,14 +271,6 @@ const ROUND4: Probe[] = [
       const unlock = await attempt(tx, () => asUser(tx, U, () => tx.execute(sql`update users set locked_until = null where id = ${U}::uuid`)));
       const staff = await attempt(tx, () => asUser(tx, U, () => tx.execute(sql`update users set is_staff = true where id = ${U}::uuid`)));
       return { pass: unlock !== "ACCEPTED" && staff !== "ACCEPTED", output: { unlock, staff } };
-    },
-  },
-  {
-    id: "N5-5", finding: "N5-5", title: "المساعد: «ما حكم بيع الوقف إذا تعطلت منافعه؟» بعد مراجعة كل شيء", criterion: "لا يُقتبس مقطع لا يغطي السؤال بوضوح؛ ما يُقتبس صلته ≥ 0.75",
-    run: async (tx) => {
-      await reviewEverything(tx);
-      const b = await regulatoryBasisIn(tx, "ما حكم بيع الوقف إذا تعطلت منافعه؟", T);
-      return { pass: !b.sufficient || b.quotes.every((x) => !/DRAFTING-GUIDE/.test(x.refCode)), output: b };
     },
   },
   // ───────── independent review, round 6 (2026-11-07), and the owner's order of 2026-11-07 §2 ─────────
@@ -697,18 +688,7 @@ export const PROBES: Probe[] = [
       return { pass: rows.length === 4 && rows.every((r) => r.loader === "knowledge/catalog" && r.ref_kind !== "unclassified") && legacy !== "ACCEPTED", output: { current: rows, legacyLoader: legacy } };
     },
   },
-  {
-    id: "A1", finding: "B11", title: "المساعد العام: سؤال نظامي في الحالة الفعلية (لا مراجعة)", criterion: "«المراجع غير كافية»: لا يُقدَّم شرح المكتبة سندًا",
-    run: async (tx) => { const b = await regulatoryBasisIn(tx, "ما المدة التي يجب على الناظر خلالها تسجيل الوقف لدى الهيئة؟", T); return { pass: !b.sufficient, output: b }; },
-  },
-  {
-    id: "A2", finding: "B11", title: "المساعد العام: السؤال نفسه بعد مطابقة معتمدة (حساب اختبار)", criterion: "يقتبس م8/ف1 بنص الحارس ووسمه",
-    run: async (tx) => { await NZR(tx); const b = await regulatoryBasisIn(tx, "ما المدة التي يجب على الناظر خلالها تسجيل الوقف والأصول الموقوفة لدى الهيئة؟", T); return { pass: b.sufficient && b.quotes.some((x) => x.refCode === "NAZARA-REG" && x.locator === "م8/ف1" && x.binding && /ثلاثين يوم عمل/.test(x.text)), output: b }; },
-  },
-  {
-    id: "A3", finding: "B11", title: "المساعد العام: سؤال عبثي بعد مراجعة كل شيء", criterion: "«المراجع غير كافية»",
-    run: async (tx) => { await reviewEverything(tx); const b = await regulatoryBasisIn(tx, "ما حكم وقف الناظر على كوكب المريخ؟", T); return { pass: !b.sufficient, output: b }; },
-  },
+  // V1 (D4): the assistant's route to texts (A1–A3, N5-5) is removed with the route itself: tests/knowledge-policy.test.ts
   ...ROUND4,
 ];
 

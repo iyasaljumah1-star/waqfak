@@ -161,7 +161,7 @@ describe("intent classification", () => {
     expect(classifyIntent("ما حالة طلباتي؟")).toBe("requests");
     expect(classifyIntent("السلام عليكم")).toBe("greeting");
   });
-  it("falls back to knowledge retrieval", () => {
+  it("anything else is «knowledge» — in V1 answered only by the fixed out-of-scope reply (D4)", () => {
     expect(classifyIntent("ما مهمات ناظر الوقف؟")).toBe("knowledge");
     expect(classifyIntent("متى يجب تحديث سجل المستفيد الحقيقي؟")).toBe("knowledge");
   });

@@ -23,7 +23,7 @@ export default async function FiqhDossierPage({ params }: { params: Promise<{ id
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const row = await read(auth, async (tx) => (await tx.select().from(fiqhDossiers).where(eq(fiqhDossiers.id, id)).limit(1))[0]);
   if (!row) notFound();
-  // V1 (C2): the page shows the retrieved passages and their locations only. Nothing is read from fiqh_leanings, and no
+  // V1 (C2): the page shows the stored passages and their locations only. Nothing is read from fiqh_leanings, and no
   // part of an older dossier that carries the engine's reading (statements, comparison, weighing, regulatory relation,
   // frame) is rendered: no school attributed by the system, no condition status, no leaning — for anyone.
   const d = row.dossier as unknown as FiqhDossier;

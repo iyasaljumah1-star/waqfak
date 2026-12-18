@@ -144,15 +144,20 @@ describe("isolation of the knowledge engine (replaces nothing: the phase-1 isola
     // owner's order 2026-11-07: + the final approval's review gate (outputs/quality.ts) and the sharia reviewer's pages
     expect(importers.sort()).toEqual([
       "src/app/admin/knowledge/fiqh/[id]/page.tsx", "src/app/admin/knowledge/fiqh/page.tsx", "src/app/admin/knowledge/page.tsx",
+      "src/app/admin/requests/[id]/outputs/[outputId]/retrieval-panel.tsx",
       "src/server/engine/knowledge/ingest.ts", "src/server/engine/pipeline/run.ts", "src/server/modules/admin/knowledge/actions.ts",
-      "src/server/modules/ai/regulatory.ts", "src/server/modules/outputs/quality.ts",
+      "src/server/modules/outputs/quality.ts",
     ]);
     // no page reaches retrieval: the admin pages read the review queue and the stored dossiers only (staff, MFA)
     const pages = src.map(rel).filter((f) => f.startsWith("src/app/") && /server\/(knowledge|references)\//.test(fs.readFileSync(f, "utf8")));
-    expect(pages.sort()).toEqual(["src/app/admin/knowledge/fiqh/[id]/page.tsx", "src/app/admin/knowledge/fiqh/page.tsx", "src/app/admin/knowledge/page.tsx"]);
-    for (const p of pages) expect(fs.readFileSync(p, "utf8")).not.toMatch(/retrieve|readyRefCodes|server\/references/);
-    // the assistant reaches the knowledge base only through retrieve() (the policy), never the tables
-    expect(fs.readFileSync("src/server/modules/ai/regulatory.ts", "utf8")).toMatch(/from "@\/server\/knowledge\/retrieve"/);
+    // V1 (A4/C3): + the team's retrieval side panel of the output page (an admin route, staff only)
+    const PANEL = "src/app/admin/requests/[id]/outputs/[outputId]/retrieval-panel.tsx";
+    expect(pages.sort()).toEqual(["src/app/admin/knowledge/fiqh/[id]/page.tsx", "src/app/admin/knowledge/fiqh/page.tsx", "src/app/admin/knowledge/page.tsx", PANEL]);
+    for (const p of pages.filter((x) => x !== PANEL)) expect(fs.readFileSync(p, "utf8")).not.toMatch(/retrieve|readyRefCodes|server\/references/);
+    // the panel retrieves in the viewer's own staff session (row security: kb_read is staff-only), never as the system
+    expect(fs.readFileSync(PANEL, "utf8")).toMatch(/read\(auth, \(tx\) => retrieve\(tx,/);
+    expect(fs.readFileSync(PANEL, "utf8")).not.toMatch(/withSystem/);
+    expect(fs.readFileSync("src/app/admin/requests/[id]/outputs/[outputId]/page.tsx", "utf8")).toMatch(/await requireStaff\(/);
     expect(src.filter((f) => /\bkbChunks\b|\bkbSources\b/.test(fs.readFileSync(f, "utf8"))).map(rel).filter((f) => !f.startsWith("src/server/knowledge/") && f !== "src/server/db/schema/engine.ts" && !f.startsWith("src/server/engine/knowledge/"))).toEqual([]);
   });
   it("engine-core's former direct search is no longer used anywhere", () => {
@@ -202,22 +207,21 @@ describe("the pipeline's retrieval question (knowledge/question.ts)", () => {
   });
 });
 
-describe("the public assistant and regulatory questions (review B11)", () => {
-  it("asks the knowledge engine's policy for every general question, and no model composes an answer from the library (A1)", async () => {
+describe("the client assistant (V1, D4): account, requests and administrative services only", () => {
+  it("retrieves no regulatory or fiqh text and quotes no library material; every general question gets the fixed reply", async () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const fs = require("node:fs") as typeof import("node:fs");
-    const { isRegulatoryQuestion } = await import("../src/server/modules/ai/regulatory");
-    for (const q of ["ما نص المادة 16 من لائحة تنظيم أعمال النظارة؟", "هل يجوز استبدال الوقف؟", "ما الغرامة على تأخر تسجيل الوقف؟", "ما رأي الحنابلة في وقف المشاع؟"]) expect(isRegulatoryQuestion(q), q).toBe(true);
     const engine = fs.readFileSync("src/server/modules/ai/engine.ts", "utf8");
-    const body = engine.slice(engine.indexOf("async function knowledgeAnswer"), engine.indexOf("const HELP_BLOCKS"));
-    // the policy is asked first and unconditionally; the library is labelled explanatory; no external composition
-    expect(body.indexOf("await regulatoryBasis(question)")).toBeGreaterThan(0);
-    expect(body.indexOf("await regulatoryBasis(question)")).toBeLessThan(body.indexOf("isRegulatoryQuestion(question)"));
-    expect(body).toContain("وليست سندًا نظاميًا أو شرعيًا");
-    expect(engine).not.toMatch(/externalAnswer\(/);
-    expect(fs.readFileSync("src/server/modules/ai/corpus.ts", "utf8")).not.toContain('"مرجع نظامي"');
+    expect(engine).not.toMatch(/server\/knowledge|retrieve\(|from "\.\/regulatory"|regulatoryBasis|getIndex|\.\/corpus|externalAnswer\(/);
+    expect(fs.existsSync("src/server/modules/ai/regulatory.ts")).toBe(false);
+    expect(engine).toMatch(/blocks = OUT_OF_SCOPE\(waqfId\)/);
+    const { SUGGESTED_QUESTIONS } = await import("../src/server/modules/ai/intents");
+    const { classifyIntent } = await import("../src/server/modules/ai/intents");
+    for (const q of SUGGESTED_QUESTIONS) expect(classifyIntent(q), q).not.toBe("knowledge");
   });
+});
 
+describe("draft tier (owner's order 2026-11-07, §4–§5)", () => {
   it("draft tier: an unreviewed passage serves a draft with its flags; a rejected, irrelevant, blocked or inapplicable one does not (owner's order 2026-11-07, §4–§5)", () => {
     const d = draftUse(hit(), ctx, {});
     expect(d).toMatchObject({ usable: true, status: "unreviewed", flags: ["unreviewed"] });

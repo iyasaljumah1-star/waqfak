@@ -13,7 +13,7 @@ async function askQ(page: Page, q: string) {
 }
 
 test.describe("assistant — nazir on waqf A", () => {
-  test("answers from waqf data, cites the library, refuses fatwa, records feedback", async ({ page }, info) => {
+  test("answers from waqf data, refuses general and regulatory questions in V1, refuses fatwa, records feedback", async ({ page }, info) => {
     await loginAs(page, "nazir");
     await page.goto(`/app/w/${A()}/assistant`);
     await expect(page.getByRole("heading", { name: "المساعد الذكي" })).toBeVisible();
@@ -31,14 +31,18 @@ test.describe("assistant — nazir on waqf A", () => {
     await ob.getByRole("button", { name: /عرض المصادر/ }).click();
     await expect(ob.getByTestId("ai-sources")).toContainText("سجل الالتزامات النظامية لوقفك");
 
-    // 2) general question: extractive answer with library citation
-    const kn = await askQ(page, "ما مهمات ناظر الوقف؟");
-    await expect(kn).toHaveAttribute("data-intent", "knowledge");
-    await expect(kn.locator("blockquote").first()).toBeVisible();
-    await kn.getByRole("button", { name: /عرض المصادر/ }).click();
-    await expect(kn.getByTestId("ai-sources").locator('a[href^="/library/"]').first()).toBeVisible();
-    await kn.getByRole("button", { name: "الإجابة مفيدة" }).click();
-    await expect(kn.getByText("شكرًا، سجلنا تقييمك.")).toBeVisible();
+    await ob.getByRole("button", { name: "الإجابة مفيدة" }).click();
+    await expect(ob.getByText("شكرًا، سجلنا تقييمك.")).toBeVisible();
+
+    // 2) V1 (D4): a general or regulatory question gets the fixed out-of-scope reply — no quoted text, no sources
+    for (const q of ["ما مهمات ناظر الوقف؟", "ما نص المادة 16 من لائحة تنظيم أعمال النظارة؟", "متى يجب تحديث سجل المستفيد الحقيقي؟"]) {
+      const kn = await askQ(page, q);
+      await expect(kn).toHaveAttribute("data-intent", "no_answer");
+      await expect(kn).toContainText("ولا أعرض نصوصًا نظامية أو شرعية");
+      await expect(kn.locator("blockquote")).toHaveCount(0);
+      await expect(kn.getByRole("button", { name: /عرض المصادر/ })).toHaveCount(0);
+      await expect(kn.getByRole("link", { name: "اطلب استشارة" })).toHaveAttribute("href", `/app/requests/new?service=C08&waqf=${A()}`);
+    }
 
     // 3) fatwa request: refusal + route to a human specialist (sharia consultation C07)
     const rf = await askQ(page, "ما حكم الوقف على النفس؟");
@@ -76,7 +80,7 @@ test.describe("assistant — nazir on waqf A", () => {
     await expect(list).toContainText("مرفوض");
   });
 
-  test("API validates input and masks nothing it returns from the knowledge base", async ({ page }) => {
+  test("API validates input and returns no knowledge-base text to the client (V1, D4)", async ({ page }) => {
     await loginAs(page, "nazir");
     const bad = await page.request.post("/api/ai/ask", { data: { waqfId: A(), question: "" } });
     expect(bad.status()).toBe(400);
@@ -84,7 +88,9 @@ test.describe("assistant — nazir on waqf A", () => {
     expect(okRes.status()).toBe(200);
     const body = await okRes.json();
     expect(body.disclosure).toContain("استشارة موقّعة");
-    expect(body.citations.length).toBeGreaterThan(0);
+    expect(body.intent).toBe("no_answer");
+    expect(body.citations).toEqual([]);
+    expect(body.blocks.some((b: { type: string }) => b.type === "quote")).toBe(false);
   });
 });
 

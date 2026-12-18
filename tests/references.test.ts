@@ -415,7 +415,7 @@ describe("9–10. isolation: manual services untouched, nothing reaches clients"
       "src/server/engine/pipeline/run.ts", // drafts through retrieve(); final approval gated (B13)
       "src/server/engine/knowledge/ingest.ts", // the retired legacy loader refuses catalog references
       "src/server/engine/verify/pure.ts", // verification of a section's citations
-      "src/server/modules/ai/regulatory.ts", // the public assistant's only route to texts (through the policy)
+      "src/app/admin/requests/[id]/outputs/[outputId]/retrieval-panel.tsx", // V1 (A4): the team's retrieval side panel (staff session)
       "src/server/modules/admin/knowledge/actions.ts", // reviewers' actions (session-bound)
       "src/server/modules/outputs/quality.ts", // the final approval's review gate
       "src/app/admin/knowledge/page.tsx", // the team's review queue (staff, MFA)
@@ -439,7 +439,7 @@ describe("9–10. isolation: manual services untouched, nothing reaches clients"
     const edges = new Map(all.map((f) => [f, [...src(f).matchAll(/(?:from|import)\s*\(?\s*"([^"]+)"/g)].map((m) => resolve(f, m[1]!)).filter((x): x is string => !!x)]));
     // the controlled entries: the assistant's route (cites only reviewed passages), the output review gate, the engine
     // (drafts; finals gated), the reviewers' actions — traversal stops there
-    const ENTRIES = new Set(["src/server/modules/ai/regulatory.ts", "src/server/modules/outputs/quality.ts", "src/server/engine/pipeline/run.ts", "src/server/modules/admin/knowledge/actions.ts", "src/server/engine/knowledge/ingest.ts", "src/server/engine/verify/pure.ts"]);
+    const ENTRIES = new Set(["src/server/modules/outputs/quality.ts", "src/server/engine/pipeline/run.ts", "src/server/modules/admin/knowledge/actions.ts", "src/server/engine/knowledge/ingest.ts", "src/server/engine/verify/pure.ts"]);
     const clientFacing = all.filter((f) => /^src\/app\//.test(f) && !/^src\/app\/admin\//.test(f) || /^src\/components\//.test(f));
     const seen = new Set<string>();
     const stack = [...clientFacing];
