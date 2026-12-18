@@ -1,4 +1,5 @@
 import { PRACTICE_GATED_LICENSES } from "@/server/modules/nazara/licence";
+import { EXTERNAL_EXECUTION_CHIP, externalExecution } from "@/config/v1-services";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Lock } from "lucide-react";
@@ -43,6 +44,7 @@ export default async function ServiceDetail({ params, searchParams }: { params: 
         }
       />
       {off ? <Alert tone="warn" title="الخدمة غير متاحة حاليًا">{availability.reason}</Alert> : null}
+      {externalExecution(s.code) ? <div data-testid="external-execution"><Alert tone="info" title="بعرض سعر، ويُنفَّذ العمل المهني خارج المنصة">{externalExecution(s.code)!.full}</Alert></div> : null}
       {s.requiresLicenseKey && PRACTICE_GATED_LICENSES.has(s.requiresLicenseKey) ? (
         <Alert tone="info" title="كيف تسير خدمة تولي النظارة">
           نستلم ملف الوقف ومستنداته وندرسه، ثم يُعتمد قبول النظارة، ثم تبدأ «وقفك» النظارة بقرار التعيين الموثّق لدى الجهة المختصة؛ ومباشرتها مشروطة بسريان ترخيص الهيئة العامة للأوقاف للناظر الاعتباري (لائحة تنظيم أعمال النظارة م4 وم5/2).

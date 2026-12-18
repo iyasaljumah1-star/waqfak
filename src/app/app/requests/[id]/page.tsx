@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { EXTERNAL_EXECUTION_CHIP, externalExecution } from "@/config/v1-services";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileCheck2, FileDown, Receipt } from "lucide-react";
@@ -81,6 +82,7 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
         actions={r.waqfId ? <ButtonLink href={`/app/w/${r.waqfId}`} variant="secondary" size="sm">ملف الوقف</ButtonLink> : null}
       />
 
+      {externalExecution(rc.service.code) ? <div data-testid="external-execution"><Alert tone="info" title="بعرض سعر، ويُنفَّذ العمل المهني خارج المنصة">{externalExecution(rc.service.code)!.full}</Alert></div> : null}
       {r.status === "draft" ? (
         <Alert tone="seal" title="مسودة لم تُرسل" action={canAct ? <ButtonLink href={`/app/requests/${r.id}/intake`} size="sm">أكمل النموذج</ButtonLink> : null}>
           حُفظت إجاباتك ومستنداتك. لا يصل الطلب إلى الفريق حتى ترسله من خطوة «المراجعة والإرسال».

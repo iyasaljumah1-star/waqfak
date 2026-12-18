@@ -41,6 +41,33 @@ describe("V1 scope — code paths", () => {
   });
 });
 
+describe("V1 C8 — the eight services offered on a quote and executed outside the platform (wording only)", () => {
+  const EIGHT = ["C04", "C12", "C13", "F06", "I08", "W05", "T02", "I09"];
+  it("exactly the eight services carry the notice; it says «quote» and «outside the platform», and never that the work is done inside it", async () => {
+    const { EXTERNAL_EXECUTION, externalExecution } = await import("../src/config/v1-services");
+    expect(Object.keys(EXTERNAL_EXECUTION).sort()).toEqual([...EIGHT].sort());
+    for (const c of EIGHT) {
+      const t = externalExecution(c)!.full;
+      expect(t, c).toMatch(/بطلب عرض سعر/);
+      expect(t, c).toMatch(/خارج المنصة/);
+      expect(t, c).toMatch(/ولا يُؤدّى العمل المهني نفسه داخل المنصة/);
+    }
+    expect(externalExecution("N01")).toBeNull();
+  });
+  it("their status, pricing model and workflow are unchanged (as in the catalog before V1)", async () => {
+    const { SERVICES } = await import("../src/server/seed/data/services");
+    const pick = (c: string) => { const s = SERVICES.find((x) => x.code === c)! as { pricingModel: string; workflow?: string; stage?: number }; return [s.pricingModel, s.workflow ?? "standard", s.stage]; };
+    expect(Object.fromEntries(EIGHT.map((c) => [c, pick(c)]))).toEqual({
+      C04: ["quote", "standard", 4], C12: ["quote", "standard", 4], C13: ["quote", "standard", 4], F06: ["quote", "standard", 4],
+      I08: ["fixed", "standard", 4], W05: ["quote", "standard", 2], T02: ["quote", "standard", 1], I09: ["subscription", "subscription", 4],
+    });
+  });
+  it("the pages that show a service to a client render the notice", () => {
+    for (const f of ["src/components/site/blocks.tsx", "src/app/(site)/services/[code]/page.tsx", "src/app/app/services/[code]/page.tsx", "src/app/app/requests/new/page.tsx", "src/app/app/requests/[id]/page.tsx"])
+      expect(readFileSync(f, "utf8"), f).toMatch(/externalExecution\(/);
+  });
+});
+
 const OWNER = process.env.DATABASE_OWNER_URL;
 const enabled = !!OWNER && /waqfak_dev/.test(OWNER);
 

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { EXTERNAL_EXECUTION_CHIP, externalExecution } from "@/config/v1-services";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CircleCheck, Clock, FileText, Info, Package, Users } from "lucide-react";
@@ -60,6 +61,9 @@ export default async function ServicePage({ params }: P) {
               </p>
               <h1 className="mt-3 font-naskh text-[1.9rem] font-bold leading-[1.5] text-ink md:text-[2.4rem]">{s.nameAr}</h1>
               <p className="mt-3 max-w-2xl text-[17px] leading-8 text-muted">{s.summary}</p>
+              {externalExecution(s.code) ? (
+                <p className="mt-3 max-w-2xl rounded-md border border-line bg-surface-2 px-3 py-2 text-[15px] leading-7" data-testid="external-execution">{externalExecution(s.code)!.full}</p>
+              ) : null}
             </div>
 
             <aside aria-label="طلب الخدمة" className="card rounded-lg border border-line bg-surface p-5 shadow-card md:p-6">

@@ -1,4 +1,5 @@
 import { PRACTICE_GATED_LICENSES } from "@/server/modules/nazara/licence";
+import { EXTERNAL_EXECUTION_CHIP, externalExecution } from "@/config/v1-services";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Briefcase, Landmark } from "lucide-react";
@@ -67,6 +68,7 @@ export default async function NewRequestPage({ searchParams }: { searchParams: P
   return (
     <div className="space-y-6">
       <PageHeader crumbs={[{ href: "/app/services", label: "الخدمات" }, { href: `/app/services/${s.code}`, label: s.nameAr }, { label: "طلب جديد" }]} title={`طلب: ${s.nameAr}`} description={s.summary} />
+      {externalExecution(s.code) ? <div data-testid="external-execution"><Alert tone="info" title="بعرض سعر، ويُنفَّذ العمل المهني خارج المنصة">{externalExecution(s.code)!.full}</Alert></div> : null}
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <Panel>
           {s.requiresLicenseKey && PRACTICE_GATED_LICENSES.has(s.requiresLicenseKey) ? (

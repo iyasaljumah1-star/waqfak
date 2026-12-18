@@ -8,6 +8,7 @@
  *  - Icons name a concept (category, audience, kind, tool); the same concept keeps the same icon.
  */
 import Link from "next/link";
+import { EXTERNAL_EXECUTION_CHIP, externalExecution } from "@/config/v1-services";
 import type { ReactNode } from "react";
 import { ArrowLeft, CircleCheck, ExternalLink, Info, Lightbulb, TriangleAlert, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -125,6 +126,7 @@ export function ServiceCard({ s, showIcon = false, headingLevel = 3 }: { s: Publ
         {stage ? <Chip tone="ink">مرحلة {stage}</Chip> : null}
         {off ? <Chip tone="warn">{off.label}</Chip> : null}
         {!off && s.availability.notice ? <Chip tone="seal">المباشرة بعد اعتماد الترخيص</Chip> : null}
+        {externalExecution(s.code) ? <Chip tone="seal" data-testid="external-chip">{EXTERNAL_EXECUTION_CHIP}</Chip> : null}
       </div>
       <H className="mt-3 text-[17.5px] font-bold leading-7 text-text">
         <Link href={`/services/${s.code}`} className="after:absolute after:inset-0 after:rounded-md group-hover:text-ink focus-visible:outline-none">
