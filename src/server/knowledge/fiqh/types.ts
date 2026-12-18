@@ -117,6 +117,8 @@ export type SourceRef = {
   topic: string | null;
   status: "approved" | "unreviewed" | "rejected" | "under_review";
   flags: string[];
+  /** V1: the passage verbatim, as stored (retrieval-only dossiers show it). */
+  text?: string;
 };
 
 export type Statement = {
@@ -218,7 +220,8 @@ export type FiqhDossier = {
    * Stage 11 (conservative abstention, conservative.ts): the facts established and not, what the ruling depends on, the
    * texts relied upon with their author and school, and the result's standing. Absent on dossiers made before it.
    */
-  frame?: import("./conservative").FactsFrame;
+  /** Only on dossiers made before V1 (stage 11); never produced or rendered in V1. */
+  frame?: unknown;
   /** Fixed: what the dossier is and is not (§3.8). */
   standing: string;
   limits: string[];

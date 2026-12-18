@@ -8,13 +8,12 @@ import { dossierStanding, FIQH_DECISION_AR, type FiqhDecision } from "@/server/k
 import { STAGE_AR, type Stage } from "@/server/knowledge/fiqh/types";
 import { startFiqhResearch } from "@/server/modules/admin/knowledge/actions";
 import { Badge, PageHeader, Panel } from "@/components/ui";
-import { Select, Textarea } from "@/components/ui/form";
+import { Textarea } from "@/components/ui/form";
 import { EditorForm, EField } from "@/components/admin-editors/editor-form";
 import { EditorPage } from "@/components/admin-editors/shell";
 
 export const metadata: Metadata = { title: "البحث الفقهي والمراجعة الشرعية" };
 
-const STAGES = (["research", "summary", "extraction", "comparison", "preliminary", "draft"] as Stage[]).map((s) => ({ value: s, label: STAGE_AR[s] }));
 
 /**
  * The sharia reviewer's queue (owner's order 2026-11-07, §7): research dossiers prepared by the engine, each a research
@@ -29,7 +28,7 @@ export default async function FiqhQueue() {
     <EditorPage>
       <PageHeader
         title="البحث الفقهي والمراجعة الشرعية"
-        description="ملفات بحثية أعدّها المحرك من قاعدة المعرفة: المسألة ووقائعها، والأقوال ونصوصها ومراتبها، والمقارنة، والترجيح المبدئي. كل ملف توصية بحثية لا حكم؛ ولا يصير معتمدًا إلا بقرار المراجع المختص."
+        description="ملفات استرجاع من قاعدة المعرفة: النصوص بمصادرها ومواضعها كما هي، دون استخراج حكم أو نسبة إلى مذهب أو تطبيق على الوقائع أو ترجيح. القراءة والرأي للمختص."
         crumbs={[{ href: "/admin", label: "الإدارة" }, { href: "/admin/knowledge", label: "مراجعة قاعدة المعرفة" }, { label: "البحث الفقهي" }]}
       />
       <Panel title="الملفات" tight>
@@ -51,11 +50,10 @@ export default async function FiqhQueue() {
           {!rows.length ? <li className="px-4 py-3 text-muted">لا ملفات بعد.</li> : null}
         </ul>
       </Panel>
-      <Panel title="إعداد ملف بحثي لمسألة">
+      <Panel title="استرجاع نصوص لمسألة">
         <EditorForm action={startFiqhResearch} submitLabel="أعدّ الملف" pendingText="جارٍ البحث…">
           <EField label="المسألة كما تُسأل" name="question" required><Textarea name="question" /></EField>
           <EField label="الوقائع، واقعة في كل سطر (ابدأ السطر بـ«مفترض:» إن كانت افتراضًا). لا تكتب أسماء أو أرقام هويات." name="facts"><Textarea name="facts" /></EField>
-          <EField label="المرحلة المطلوبة" name="stage"><Select name="stage" options={STAGES} defaultValue="preliminary" /></EField>
         </EditorForm>
       </Panel>
     </EditorPage>
