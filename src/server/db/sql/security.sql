@@ -3168,6 +3168,37 @@ END $$;
 REVOKE ALL ON FUNCTION app_notify(uuid, text, jsonb, uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_notify(uuid, text, jsonb, uuid, text) TO waqfak_app;
 
+-- ═════════════ V1 C4 (owner's decisions of 2026-12-18, د5): the reviewer's specialty matches the output's ═════════════
+-- An independent sharia, legal, finance or investment output becomes «approved» only by a person who prepared no
+-- version of it and did not submit it, and who holds the consultant role of its specialty — or, failing that, the
+-- separate permission approvals.specialty_override, with an «outputs.approve_override» entry naming them written to
+-- the audit trail in the same transaction (its justification is there). Every role, the owner included.
+CREATE OR REPLACE FUNCTION v1_output_specialty_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE who uuid := NEW.approved_by;
+BEGIN
+  IF NEW.status <> 'approved' OR OLD.status = 'approved' THEN RETURN NEW; END IF;
+  IF NEW.review_policy <> 'independent' OR NEW.specialty NOT IN ('sharia', 'legal', 'finance', 'investment') THEN RETURN NEW; END IF;
+  IF who IS NULL THEN
+    RAISE EXCEPTION 'V1: an independent % output names its approver', NEW.specialty USING ERRCODE = 'check_violation';
+  END IF;
+  IF who = NEW.submitted_by OR EXISTS (SELECT 1 FROM output_versions v WHERE v.output_id = NEW.id AND v.created_by = who) THEN
+    RAISE EXCEPTION 'V1: the preparer of an independent output does not approve it' USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = who AND r.key = 'consultant_' || NEW.specialty) THEN
+    RETURN NEW;
+  END IF;
+  IF EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions pm ON pm.id = rp.permission_id
+              WHERE ur.user_id = who AND pm.key = 'approvals.specialty_override')
+     AND EXISTS (SELECT 1 FROM audit_logs a WHERE a.entity_type = 'output' AND a.entity_id = NEW.id::text AND a.action = 'outputs.approve_override'
+                   AND a.actor_user_id = who AND a.xmin = pg_current_xact_id()::xid) THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'V1: an independent % output is approved by a consultant of that specialty (or through the override, with its justification in the audit trail)', NEW.specialty USING ERRCODE = 'check_violation';
+END $$;
+REVOKE ALL ON FUNCTION v1_output_specialty_guard() FROM PUBLIC;
+DROP TRIGGER IF EXISTS a0_v1_output_specialty ON outputs;
+CREATE TRIGGER a0_v1_output_specialty BEFORE UPDATE OF status ON outputs FOR EACH ROW EXECUTE FUNCTION v1_output_specialty_guard();
+
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,
 -- and pg_temp — the caller's own temporary schema — is searched FIRST unless it is named. A definer function with

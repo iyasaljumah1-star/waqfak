@@ -101,3 +101,39 @@ describe.skipIf(!enabled)("V1 scope — the database refuses, for every role (de
     } finally { await c.end(); }
   });
 });
+
+describe.skipIf(!enabled)("V1 C4 — the database: an independent specialist output is approved by its specialty (development database, rolled back)", () => {
+  const PREP = "00000000-0000-4000-8000-0000000c4001", LEGAL = "00000000-0000-4000-8000-0000000c4002", OTHER = "00000000-0000-4000-8000-0000000c4003", OVR = "00000000-0000-4000-8000-0000000c4004";
+  async function scenario(approver: string, opts: { audit?: boolean } = {}): Promise<string> {
+    const c = new Client({ connectionString: OWNER }); await c.connect();
+    try {
+      await c.query("begin");
+      const req = (await c.query(`select id from service_requests order by created_at limit 1`)).rows[0]?.id;
+      if (!req) return "no request in the development database";
+      for (const [id, n] of [[PREP, 1], [LEGAL, 2], [OTHER, 3], [OVR, 4]] as const) await c.query(`insert into users (id, phone, full_name, is_staff) values ($1, $2, 'حساب اختبار C4', true)`, [id, `+96650000c40${n}`]);
+      const role = async (u: string, key: string) => c.query(`insert into user_roles (user_id, role_id) select $1, id from roles where key = $2`, [u, key]);
+      await role(LEGAL, "consultant_legal"); await role(OTHER, "consultant_sharia"); await role(PREP, "consultant_legal"); await role(OVR, "ops_manager");
+      const r = (await c.query(`insert into roles (key, name_ar, scope, is_system) values ('test_c4_override', 'اختبار', 'global', false) returning id`)).rows[0].id;
+      await c.query(`insert into role_permissions (role_id, permission_id) select $1, id from permissions where key = 'approvals.specialty_override'`, [r]);
+      await c.query(`insert into user_roles (user_id, role_id) values ($1, $2)`, [OVR, r]);
+      const o = (await c.query(`insert into outputs (number, request_id, output_key, title, specialty, review_policy, status, submitted_by) values ('TEST-C4-' || substr(md5(random()::text), 1, 6), $1, 'test:c4', 'مخرج اختبار', 'legal', 'independent', 'draft', $2) returning id`, [req, PREP])).rows[0].id;
+      await c.query(`insert into output_versions (output_id, request_id, version, origin, sections, gaps, created_by) values ($1, $2, 1, 'edited', $3::jsonb, '[]'::jsonb, $4)`, [o, req, JSON.stringify([{ key: "a", title: "الرأي", blocks: [{ type: "specialist", prompt: "x", text: "رأي كتبه المختص بنفسه.", by: "person" }] }]), PREP]);
+      if (opts.audit) {
+        const { drizzle } = await import("drizzle-orm/node-postgres");
+        const { audit } = await import("../src/server/lib/audit");
+        await audit(drizzle(c, { casing: "snake_case" }) as never, { actorUserId: approver, action: "outputs.approve_override", entityType: "output", entityId: o, after: { reason: "اختبار: لا مستشار قانوني متاح في الفريق" } });
+      }
+      try {
+        await c.query(`update outputs set current_version = 1, status = 'approved', approved_version = 1, approved_by = $2 where id = $1`, [o, approver]);
+        return "approved";
+      } catch (e) { return `refused: ${(e as Error).message}`; }
+    } finally { await c.query("rollback").catch(() => {}); await c.end(); }
+  }
+  it("the same specialty's consultant: approved", async () => expect(await scenario(LEGAL)).toBe("approved"));
+  it("another specialty's consultant: refused", async () => expect(await scenario(OTHER)).toMatch(/refused: V1: an independent legal output is approved by a consultant of that specialty/));
+  it("its preparer, though a consultant of the specialty: refused", async () => expect(await scenario(PREP)).toMatch(/refused: V1: the preparer of an independent output does not approve it/));
+  it("the override without its audit entry: refused; with it: approved", async () => {
+    expect(await scenario(OVR)).toMatch(/refused: V1/);
+    expect(await scenario(OVR, { audit: true })).toBe("approved");
+  });
+});

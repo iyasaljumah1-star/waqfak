@@ -12,7 +12,7 @@ import type { TermEvent } from "@/server/db/schema/operations";
 import { addDays, daysBetween, todayISO, toISO } from "@/server/engines/dates";
 import { ledgerOf } from "@/server/modules/commerce/state";
 import { cycleOutputDef, type OutputDef } from "@/server/modules/outputs/catalog";
-import { approvalCheck, readiness } from "@/server/modules/outputs/pure";
+import { approvalCheck, approverFacts, readiness } from "@/server/modules/outputs/pure";
 import { preparersOf } from "@/server/modules/outputs/server";
 import type { RequestCtx } from "@/server/modules/requests/access";
 import type { RequestStatus } from "@/server/modules/requests/workflow";
@@ -208,7 +208,7 @@ export async function continuousSnapshot(tx: Tx, auth: Auth, rc: RequestCtx): Pr
   const separation = await readSeparationPolicy(tx);
   const approve = async (o: typeof outs[number]) => {
     if (o.status !== "in_review") return { ok: false, reason: undefined as string | undefined };
-    const ck = approvalCheck({ policy: o.reviewPolicy, approverId: auth.user.id, preparers: await preparersOf(tx, o), canReview: auth.perms.has("staff.quality_review"), isManager: auth.perms.has("admin.requests.all"), direct: auth.perms.has("approvals.direct"), separation });
+    const ck = approvalCheck({ policy: o.reviewPolicy, approverId: auth.user.id, preparers: await preparersOf(tx, o), canReview: auth.perms.has("staff.quality_review"), isManager: auth.perms.has("admin.requests.all"), direct: auth.perms.has("approvals.direct"), separation, specialty: o.specialty, ...approverFacts(auth) });
     return { ok: ck.ok, reason: ck.ok ? undefined : ck.error };
   };
   const ready = (o: typeof outs[number] | null) => {

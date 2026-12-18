@@ -18,7 +18,7 @@ import type { PaymentTerm } from "@/server/db/schema/commerce";
 import { SPECIALTY_LABEL } from "@/server/modules/outputs/catalog";
 import { parseCycleKey, requestOutputs } from "./continuous-pure";
 import { continuousSnapshot } from "./continuous";
-import { approvalCheck, readiness } from "@/server/modules/outputs/pure";
+import { approvalCheck, approverFacts, readiness } from "@/server/modules/outputs/pure";
 import { preparersOf } from "@/server/modules/outputs/server";
 import { checkBlockers } from "@/server/modules/outputs/checks";
 import { checksOf, reviewsOf } from "@/server/modules/outputs/quality";
@@ -84,7 +84,7 @@ export async function requestSnapshot(tx: Tx, auth: Auth, rc: RequestCtx): Promi
     let viewerCanApprove = false;
     let reason: string | undefined;
     if (o?.status === "in_review") {
-      const ck = approvalCheck({ policy: o.reviewPolicy, approverId: me, preparers: await preparersOf(tx, o), canReview: has("staff.quality_review"), isManager: has("admin.requests.all"), direct: has("approvals.direct"), separation: await readSeparationPolicy(tx) });
+      const ck = approvalCheck({ policy: o.reviewPolicy, approverId: me, preparers: await preparersOf(tx, o), canReview: has("staff.quality_review"), isManager: has("admin.requests.all"), direct: has("approvals.direct"), separation: await readSeparationPolicy(tx), specialty: o.specialty, ...approverFacts(auth) });
       viewerCanApprove = ck.ok;
       if (!ck.ok) reason = ck.error;
     }

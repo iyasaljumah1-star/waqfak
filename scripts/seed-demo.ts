@@ -25,6 +25,7 @@ import { syncWaqfObligations } from "../src/server/modules/compliance/events";
 
 export type DemoUserKey =
   | "admin" | "ops" | "emp1" | "emp2" | "mlro" | "editor"
+  | "csharia" | "clegal" | "cfinance" | "cinvest"
   | "nazir" | "waqif" | "chair" | "member1" | "member2" | "secretary" | "beneficiary" | "outsider";
 export type DemoCtx = {
   users: Record<DemoUserKey, string>; // user ids
@@ -40,6 +41,11 @@ const DEMO_USERS: { key: DemoUserKey; n: number; name: string; staff?: string; e
   { key: "emp2", n: 1004, name: "موظف ثانٍ (تجريبي)", staff: "employee", email: "emp2@demo.waqfak.test" },
   { key: "mlro", n: 1005, name: "مسؤول الالتزام (تجريبي)", staff: "mlro", email: "mlro@demo.waqfak.test" },
   { key: "editor", n: 1006, name: "محرر المحتوى (تجريبي)", staff: "content_editor", email: "editor@demo.waqfak.test" },
+  // V1 C4: the reviewers of independent outputs, one per specialty (demonstration accounts, synthetic)
+  { key: "csharia", n: 1007, name: "مستشار شرعي (تجريبي)", staff: "consultant_sharia", email: "csharia@demo.waqfak.test" },
+  { key: "clegal", n: 1008, name: "مستشار قانوني (تجريبي)", staff: "consultant_legal", email: "clegal@demo.waqfak.test" },
+  { key: "cfinance", n: 1009, name: "مستشار مالي (تجريبي)", staff: "consultant_finance", email: "cfinance@demo.waqfak.test" },
+  { key: "cinvest", n: 1010, name: "مستشار استثماري (تجريبي)", staff: "consultant_investment", email: "cinvest@demo.waqfak.test" },
   { key: "nazir", n: 2001, name: "ناظر تجريبي — عبدالله", email: "nazir@demo.waqfak.test" },
   { key: "waqif", n: 2002, name: "واقف تجريبي — سالم" },
   { key: "chair", n: 2003, name: "رئيس مجلس تجريبي — فهد" },

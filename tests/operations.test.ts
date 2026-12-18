@@ -158,6 +158,31 @@ describe("review, edits and regeneration", () => {
     expect(approvalCheck({ policy: "self_allowed", approverId: "b", preparers: ["a"], canReview: false, isManager: false })).toMatchObject({ ok: false });
   });
 
+  it("V1 C4: an independent sharia/legal/finance/investment output — the same specialty's consultant, or the override; never its preparer", () => {
+    const base = { policy: "independent" as const, approverId: "b", preparers: ["a"], canReview: true, isManager: true, direct: true };
+    for (const [spec, role] of [["sharia", "consultant_sharia"], ["legal", "consultant_legal"], ["finance", "consultant_finance"], ["investment", "consultant_investment"]] as const) {
+      expect(approvalCheck({ ...base, specialty: spec, approverRoles: [role] }), spec).toEqual({ ok: true, self: false });
+      // another specialty's consultant, a manager with direct approval, the system administrator: refused
+      const other = spec === "sharia" ? "consultant_legal" : "consultant_sharia";
+      expect(approvalCheck({ ...base, specialty: spec, approverRoles: [other] }).ok, `${spec} by ${other}`).toBe(false);
+      expect(approvalCheck({ ...base, specialty: spec, approverRoles: ["super_admin", "ops_manager"] }).ok, spec).toBe(false);
+      // the separate override permission: allowed, flagged (the action then requires and records the justification)
+      expect(approvalCheck({ ...base, specialty: spec, approverRoles: ["ops_manager"], override: true })).toEqual({ ok: true, self: false, override: true });
+      // the preparer never, whatever they hold
+      expect(approvalCheck({ ...base, approverId: "a", specialty: spec, approverRoles: [role], override: true }).ok, `${spec} preparer`).toBe(false);
+      // a consultant without the review permission: refused
+      expect(approvalCheck({ ...base, canReview: false, isManager: false, specialty: spec, approverRoles: [role] }).ok).toBe(false);
+    }
+    // governance and operations outputs, and outputs that are not independent, keep the earlier rules
+    expect(approvalCheck({ ...base, specialty: "governance", approverRoles: [] })).toEqual({ ok: true, self: false });
+    expect(approvalCheck({ ...base, policy: "self_allowed", approverId: "a", specialty: "sharia", approverRoles: [] })).toEqual({ ok: true, self: true });
+  });
+
+  it("V1 C4: the override permission is granted to no role by default", async () => {
+    const { ROLES } = await import("@/server/authz/catalog");
+    expect(Object.entries(ROLES).filter(([, r]) => (r.permissions as string[]).includes("approvals.specialty_override")).map(([k]) => k)).toEqual([]);
+  });
+
   it("readiness blocks on unwritten specialist parts until they are written", () => {
     expect(readiness(draft.sections, draft.gaps).ready).toBe(false);
     const fields: Record<string, string> = {};

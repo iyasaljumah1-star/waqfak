@@ -8,7 +8,7 @@ import { ActionForm } from "@/components/requests/forms";
 import { fmtDateTime } from "@/lib/utils";
 import { requireStaff } from "@/server/authz/context";
 import { approveOutput, generateOutput, returnOutput, reviseOutput, saveOutputEdits, submitOutput } from "@/server/modules/outputs/actions";
-import { approvalCheck, ORIGIN_LABEL, OUTPUT_STATUS_LABEL, OUTPUT_STATUS_TONE } from "@/server/modules/outputs/pure";
+import { approvalCheck, approverFacts, OVERRIDE_REASON_MIN, ORIGIN_LABEL, OUTPUT_STATUS_LABEL, OUTPUT_STATUS_TONE } from "@/server/modules/outputs/pure";
 import { separationFor } from "@/server/modules/approvals/policy";
 import { SectionView } from "@/components/outputs/section-view";
 import { V1_CLOSED_MESSAGE } from "@/server/v1/scope";
@@ -44,7 +44,7 @@ export default async function OutputPage({ params, searchParams }: { params: Pro
   const editable = canDeliver && d.isCurrent && (o.status === "draft" || o.status === "returned");
   const opinion = rc.workflowCode === "opinion" || o.specialty === "sharia";
   const separation = await separationFor(auth);
-  const approve = o.status === "in_review" ? approvalCheck({ policy: o.reviewPolicy, approverId: auth.user.id, preparers: d.preparers, canReview: auth.perms.has("staff.quality_review"), isManager: auth.perms.has("admin.requests.all"), direct: auth.perms.has("approvals.direct"), separation }) : null;
+  const approve = o.status === "in_review" ? approvalCheck({ policy: o.reviewPolicy, approverId: auth.user.id, preparers: d.preparers, canReview: auth.perms.has("staff.quality_review"), isManager: auth.perms.has("admin.requests.all"), direct: auth.perms.has("approvals.direct"), separation, specialty: o.specialty, ...approverFacts(auth) }) : null;
   const incomplete = !!ready && (ready.blocking.length > 0 || ready.unwritten.length > 0) && o.status !== "approved";
   const sections = (current?.sections ?? []).filter((s) => !s.removed);
   const name = (x: string | null | undefined) => (x ? d.names.get(x) ?? "—" : "—");
@@ -226,6 +226,11 @@ export default async function OutputPage({ params, searchParams }: { params: Pro
                       {approve.self ? <p className="text-[13px] text-muted">أنت ممن أعدّوا هذا المخرج؛ يُسجَّل اعتمادك اعتمادًا ذاتيًا في سجله وسجل التدقيق.</p> : null}
                       <ActionForm action={approveOutput} hidden={{ outputId: o.id, requestId: id }} submit="اعتمد المخرج" size="sm" variant="seal">
                         {opinion ? <Field label="التوقيع: اسم المستشار وصفته" name="signedBy" required><Input name="signedBy" required minLength={5} /></Field> : null}
+                        {approve.override ? (
+                          <Field label="مبرر الاعتماد من خارج التخصص (يُسجَّل باسمك في سجل التدقيق)" name="overrideReason" required>
+                            <Textarea name="overrideReason" required minLength={OVERRIDE_REASON_MIN} className="min-h-16" data-testid="override-reason" />
+                          </Field>
+                        ) : null}
                       </ActionForm>
                     </>
                   ) : approve ? <p className="text-[13px] text-muted" data-testid="approve-blocked">{approve.error}</p> : null}

@@ -5,7 +5,7 @@ import type { Auth } from "@/server/authz/context";
 import { outputs, outputVersions, taskEvents, tasks, users, waqfMemberships, waqfs } from "@/server/db/schema";
 import type { RequestCtx } from "@/server/modules/requests/access";
 import { PROFILE_FORMAT, REVIEW_LABEL, SPECIALTY_LABEL } from "@/server/modules/outputs/catalog";
-import { approvalCheck, readiness } from "@/server/modules/outputs/pure";
+import { approvalCheck, approverFacts, readiness } from "@/server/modules/outputs/pure";
 import { preparersOf } from "@/server/modules/outputs/server";
 import { readSeparationPolicy } from "@/server/modules/approvals/policy";
 import { executeRight, taskActions } from "./exec-pure";
@@ -35,7 +35,7 @@ export async function requestOperations(tx: Tx, auth: Auth, rc: RequestCtx) {
   const separation = outRows.some((o) => o.status === "in_review") ? await readSeparationPolicy(tx) : null;
   const approveOf = new Map<string, { ok: boolean; self: boolean; reason: string | null }>();
   for (const o of outRows.filter((x) => x.status === "in_review")) {
-    const ck = approvalCheck({ policy: o.reviewPolicy, approverId: auth.user.id, preparers: await preparersOf(tx, o), canReview: auth.perms.has("staff.quality_review"), isManager: auth.perms.has("admin.requests.all"), direct: auth.perms.has("approvals.direct"), separation: separation ?? undefined });
+    const ck = approvalCheck({ policy: o.reviewPolicy, approverId: auth.user.id, preparers: await preparersOf(tx, o), canReview: auth.perms.has("staff.quality_review"), isManager: auth.perms.has("admin.requests.all"), direct: auth.perms.has("approvals.direct"), separation: separation ?? undefined, specialty: o.specialty, ...approverFacts(auth) });
     approveOf.set(o.id, ck.ok ? { ok: true, self: ck.self, reason: null } : { ok: false, self: false, reason: ck.error });
   }
   const outputList = defs.map((def) => {

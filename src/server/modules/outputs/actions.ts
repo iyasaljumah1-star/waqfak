@@ -13,7 +13,7 @@ import type { ActionState } from "@/lib/utils";
 import { SPECIALTY_LABEL } from "./catalog";
 import { draftInputs } from "./live";
 import { readSeparationPolicy } from "@/server/modules/approvals/policy";
-import { applyEdits, approvalCheck, DRAFT_STATUSES, mergeRegenerated, readiness, regenNote, regenSummary, settleGaps } from "./pure";
+import { applyEdits, approvalCheck, approverFacts, OVERRIDE_REASON_MIN, DRAFT_STATUSES, mergeRegenerated, readiness, regenNote, regenSummary, settleGaps } from "./pure";
 import { syncConflicts, transitionGate } from "./quality";
 import { addVersion, ensureOutput, preparersOf, versionOf, type OutputRow } from "./server";
 import { cycleOutputFor } from "@/server/modules/operations/continuous";
@@ -120,7 +120,7 @@ export async function saveOutputEdits(_: ActionState, fd: FormData): Promise<Act
 
 // ───────────────────────── submit / return / approve ─────────────────────────
 
-const idSchema = z.object({ outputId: uuid, requestId: uuid, note: z.string().trim().max(2000).optional().default(""), signedBy: z.string().trim().max(300).optional().default("") });
+const idSchema = z.object({ outputId: uuid, requestId: uuid, note: z.string().trim().max(2000).optional().default(""), signedBy: z.string().trim().max(300).optional().default(""), overrideReason: z.string().trim().max(2000).optional().default("") });
 
 export async function submitOutput(_: ActionState, fd: FormData): Promise<ActionState> {
   const r = parseForm(idSchema, fd);
@@ -171,8 +171,14 @@ export async function approveOutput(_: ActionState, fd: FormData): Promise<Actio
       policy: o.reviewPolicy, approverId: c.auth.user.id, preparers: await preparersOf(c.tx, o),
       canReview: c.auth.perms.has("staff.quality_review"), isManager: c.auth.perms.has("admin.requests.all"),
       direct: c.auth.perms.has("approvals.direct"), separation: await readSeparationPolicy(c.tx),
+      specialty: o.specialty, ...approverFacts(c.auth),
     });
     if (!check.ok) throw new UserError(check.error);
+    // V1 C4 (decision د5): an approval from outside the output's specialty carries its justification and the approver's
+    // identity in the audit trail, written BEFORE the approval (the database refuses the approval without it)
+    if (check.override && r.data.overrideReason.length < OVERRIDE_REASON_MIN) {
+      return { error: "اكتب مبرر الاعتماد من خارج التخصص.", fieldErrors: { overrideReason: `اكتب المبرر (${OVERRIDE_REASON_MIN} حرفًا على الأقل).` } };
+    }
     const cur = await versionOf(c.tx, o.id, o.currentVersion);
     if (!cur) throw new UserError("لا نسخة لاعتمادها.");
     const gate = await transitionGate(c.tx, rc, o, cur, "approve", { actorId: c.auth.user.id, ip: c.ip, userAgent: c.userAgent });
@@ -182,6 +188,9 @@ export async function approveOutput(_: ActionState, fd: FormData): Promise<Actio
     }
     const opinion = rc.workflowCode === "opinion" || o.specialty === "sharia";
     if (opinion && r.data.signedBy.length < 5) return { error: "الرأي المتخصص يُوقَّع باسم المستشار وصفته.", fieldErrors: { signedBy: "اكتب اسم المستشار وصفته." } };
+    if (check.override) {
+      await audit(c.tx, { actorUserId: c.auth.user.id, action: "outputs.approve_override", entityType: "output", entityId: o.id, waqfId: o.waqfId, ip: c.ip, userAgent: c.userAgent, after: { number: o.number, version: o.currentVersion, specialty: SPECIALTY_LABEL[o.specialty], reason: r.data.overrideReason, approverRoles: c.auth.globalRoles } });
+    }
     const now = new Date();
     await c.tx.update(outputs).set({ status: "approved", approvedVersion: o.currentVersion, approvedBy: c.auth.user.id, approvedAt: now, selfApproved: check.self, documentId: null, deliverableId: null, updatedBy: c.auth.user.id }).where(eq(outputs.id, o.id));
     // Delivery record in the request's existing flow (QA → client approval). The PDF is produced when it is released.
@@ -194,7 +203,7 @@ export async function approveOutput(_: ActionState, fd: FormData): Promise<Actio
     await c.tx.update(outputs).set({ deliverableId: del.id }).where(eq(outputs.id, o.id));
     await syncTask(c.tx, rc.req.id, "review_output", { outputKey: o.outputKey }, "done", c.auth.user.id, check.self ? "اعتماد ذاتي وفق سياسة المخرج" : "اعتُمد المخرج");
     if (check.self) await logEvent(c.tx, rc.req, c.auth.user.id, `اعتماد ذاتي للمخرج «${o.title}»: المعتمد ممن أعدّوه، والأساس ${c.auth.perms.has("approvals.direct") ? "صلاحية الاعتماد المباشر" : "سياسة المخرج التي تجيز اعتماد المعدّ المخوّل"}${r.data.note ? ` — المبرر: ${r.data.note}` : ""}`, null, null, { internal: true });
-    await audit(c.tx, { actorUserId: c.auth.user.id, action: "outputs.approve", entityType: "output", entityId: o.id, waqfId: o.waqfId, ip: c.ip, userAgent: c.userAgent, after: { number: o.number, version: o.currentVersion, selfApproved: check.self, policy: o.reviewPolicy, specialty: SPECIALTY_LABEL[o.specialty], note: r.data.note || undefined } });
+    await audit(c.tx, { actorUserId: c.auth.user.id, action: "outputs.approve", entityType: "output", entityId: o.id, waqfId: o.waqfId, ip: c.ip, userAgent: c.userAgent, after: { number: o.number, version: o.currentVersion, selfApproved: check.self, policy: o.reviewPolicy, specialty: SPECIALTY_LABEL[o.specialty], note: r.data.note || undefined, specialtyOverride: check.override ? true : undefined } });
     const tail = cyc ? " لم يُرسل للعميل بعد: يُرسل من لوحة الخدمة المستمرة." : "";
     return { ok: true, message: (check.self ? "اعتُمد المخرج (اعتماد ذاتي مسجّل)." : "اعتُمد المخرج.") + tail };
   }, { revalidate: reval(r.data.requestId) });

@@ -67,13 +67,39 @@ export function readiness(sections: OutputSection[], gaps: OutputGap[]) {
  * written policy requires a second person. self_allowed → a preparer may approve only as an authorized manager
  * (admin.requests.all), and it is recorded as a self-approval.
  */
+/** V1 C4: the specialties whose independent outputs need a reviewer of the same specialty (decision د5). */
+export const SPECIALIST_OUTPUTS = ["sharia", "legal", "finance", "investment"] as const;
+export type SpecialistOutput = (typeof SPECIALIST_OUTPUTS)[number];
+/** The consultant role of each specialty (authz/catalog.ts). */
+export const SPECIALTY_ROLE: Record<SpecialistOutput, string> = { sharia: "consultant_sharia", legal: "consultant_legal", finance: "consultant_finance", investment: "consultant_investment" };
+/** The separate, specific permission that may approve across specialties — with a recorded justification. */
+export const SPECIALTY_OVERRIDE = "approvals.specialty_override";
+export const OVERRIDE_REASON_MIN = 15;
+const SPECIALTY_AR: Record<SpecialistOutput, string> = { sharia: "الشرعي", legal: "القانوني", finance: "المالي", investment: "الاستثماري" };
+export const isSpecialistOutput = (o: { reviewPolicy: ReviewPolicy; specialty: string }): o is { reviewPolicy: "independent"; specialty: SpecialistOutput } =>
+  o.reviewPolicy === "independent" && (SPECIALIST_OUTPUTS as readonly string[]).includes(o.specialty);
+/** What approvalCheck needs to know about the approver beyond their permissions (V1 C4). */
+export const approverFacts = (auth: { globalRoles: string[]; perms: Set<string> }) => ({ approverRoles: auth.globalRoles, override: auth.perms.has(SPECIALTY_OVERRIDE) });
+
 export function approvalCheck(p: {
   policy: ReviewPolicy; approverId: string; preparers: string[]; canReview: boolean; isManager: boolean;
   /** Holds approvals.direct; `separation`: the written separation policy (when it requires a second person). */
   direct?: boolean; separation?: SeparationPolicy;
-}): { ok: true; self: boolean } | { ok: false; error: string } {
+  /** V1 C4: the output's specialty, the approver's global roles, and whether they hold approvals.specialty_override. */
+  specialty?: string; approverRoles?: string[]; override?: boolean;
+}): { ok: true; self: boolean; override?: boolean } | { ok: false; error: string } {
   if (!p.canReview && !p.isManager) return { ok: false, error: "اعتماد المخرجات لمن يملك صلاحية مراجعة الجودة." };
   const prepared = p.preparers.includes(p.approverId);
+  // V1 C4 (decision د5): an independent sharia, legal, finance or investment output is approved by a consultant of the
+  // same specialty; otherwise only through the separate override permission, with its justification recorded (the
+  // action requires it and the database checks it); its preparer never approves it, whatever their permissions
+  if (p.specialty !== undefined && isSpecialistOutput({ reviewPolicy: p.policy, specialty: p.specialty })) {
+    const spec = p.specialty as SpecialistOutput;
+    if (prepared) return { ok: false, error: "لا يعتمد المعدّ مخرجه: هذا مخرج مستقل يعتمده مختص لم يُعدّ أي نسخة منه." };
+    if ((p.approverRoles ?? []).includes(SPECIALTY_ROLE[spec]) && p.canReview) return { ok: true, self: false };
+    if (p.override) return { ok: true, self: false, override: true };
+    return { ok: false, error: `يعتمد هذا المخرج مستشار من التخصص ${SPECIALTY_AR[spec]}، أو صاحب صلاحية الاعتماد المستقل عبر التخصصات مع تسجيل المبرر.` };
+  }
   if (!prepared) return { ok: true, self: false };
   if (p.policy === "independent") {
     const mk = makerChecker({ key: "output", isMaker: true, canDirect: !!p.direct, policy: p.separation ?? DEFAULT_SEPARATION, fallback: "هذا المخرج يتطلب اعتمادًا مستقلًا: يعتمده زميل لم يُعدّ أي نسخة منه." });

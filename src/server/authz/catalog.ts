@@ -78,6 +78,8 @@ export const PERMISSIONS = {
   "knowledge.review.data": ["اعتماد المصادر الإحصائية والبيانات للاستشهاد", "knowledge"],
   "knowledge.review.investment": ["اعتماد المصادر الاستثمارية ومقاطعها للاستشهاد", "knowledge"],
   "approvals.direct": ["الاعتماد المباشر ولو كان المعتمِد معدّ المعاملة (يُسجَّل اعتمادًا ذاتيًا، ولا يتجاوز سياسة فصل معتمدة)", "admin"],
+  // V1 C4 (decision د5): granted to NO role here — the owner grants it to a named person by a separate decision
+  "approvals.specialty_override": ["اعتماد مخرج مستقل (شرعي، قانوني، مالي، استثماري) من خارج تخصصه، بمبرر يُسجَّل مع هوية المعتمد، ولا يعتمد به المعدّ مخرجه", "admin"],
   // corporate nazara (Waqfak as legal-entity nazir)
   "nazara.view": ["عرض لوحة النظارة الاعتبارية", "nazara"],
   "nazara.manage": ["إدارة ملفات النظارة: الاستلام والتحقق والفريق", "nazara"],
