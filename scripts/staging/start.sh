@@ -19,6 +19,9 @@ if [ "${SEED_DEMO:-true}" = "true" ] && [ ! -f "$DATA_DIR/.demo-seeded" ] && [ !
 fi
 # daily compliance job every 24h (first run 10 minutes after boot)
 ( sleep 600; while true; do npx tsx --conditions=react-server scripts/jobs/daily.ts >/dev/null 2>&1 || true; sleep 86400; done ) &
-# processing engine worker (drains the processing queue; idle when no service is enabled for the engine)
-( while true; do npx tsx --conditions=react-server scripts/worker.ts || true; sleep 5; done ) &
+# V1: the processing engine is closed (C3), so its worker is not started. The notification outbox sweep (S1) runs here
+# unless it runs as its own service (OUTBOX_WORKER=external, the production arrangement of decision د7)
+if [ "${OUTBOX_WORKER:-internal}" != "external" ]; then
+  ( while true; do npx tsx --conditions=react-server scripts/outbox-worker.ts || true; sleep 5; done ) &
+fi
 exec node .next/standalone/server.js

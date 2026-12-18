@@ -445,7 +445,17 @@ export const outboxMessages = pgTable("outbox_messages", {
   error: text(),
   sentAt: timestamp({ withTimezone: true }),
   createdAt: createdAt(),
-});
+  // V1 S1 (transactional outbox): a notification's external message is written in the caller's transaction by
+  // app_notify as an intent (provider still null) and dispatched only after commit; the sweep retries it
+  /** One external message per notification and channel («<notification id>:<channel>»). */
+  dedupeKey: text(),
+  notificationId: uuid(),
+  /** The platform link of the notification (a path); the e-mail body is composed with APP_URL when dispatched. */
+  link: text(),
+  nextAttemptAt: timestamp({ withTimezone: true }),
+  /** Set while a dispatcher holds the message; a claim older than the lease is taken again by the sweep. */
+  claimedAt: timestamp({ withTimezone: true }),
+}, (t) => [uniqueIndex("outbox_messages_dedupe_key").on(t.dedupeKey)]);
 
 export const conversations = pgTable("conversations", {
   id: id(),

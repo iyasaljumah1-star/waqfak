@@ -1,4 +1,5 @@
 import "server-only";
+import { sql } from "drizzle-orm";
 import { withSystem } from "../db";
 import { outboxMessages } from "../db/schema";
 import { env } from "../env";
@@ -110,4 +111,72 @@ export async function sendEmail(to: string, subject: string, body: string) {
   await withSystem((tx) =>
     tx.insert(outboxMessages).values({ channel: "email", toAddress: to, subject, body, status, provider: provider.name, providerRef: ref, error, sentAt: status === "sent" ? new Date() : null }),
   );
+}
+
+// ───────────────────────── V1 S1: the transactional outbox (owner's decisions of 2026-12-18, د7) ─────────────────────────
+// app_notify writes a notification's e-mail and SMS as intents (provider null) in the caller's transaction. They are
+// dispatched here, from committed rows only: right after the caller's commit (notify → afterCommitOnly) and by the
+// sweep (scripts/outbox-worker.ts). A message is claimed in its own committed transaction before it is sent, so two
+// dispatchers never send it at once; a failed send is retried with a back-off up to OUTBOX_MAX_ATTEMPTS, then the
+// message is marked failed for good. A dispatcher that dies between the send and the record leaves a claim that
+// expires after the lease, and the message is sent again (at least once — never lost).
+// One-time codes (sign-in) keep their direct path above (sendSms / sendEmail).
+export const OUTBOX_MAX_ATTEMPTS = 5;
+export const OUTBOX_LEASE_MINUTES = 10;
+/** Minutes to wait before the next attempt, after `attempts` attempts: 1, 2, 4, 8 … at most 60. */
+export const outboxBackoffMinutes = (attempts: number) => Math.min(60, 2 ** Math.max(0, attempts - 1));
+
+type Claimed = { id: number; channel: "email" | "sms"; to_address: string; subject: string | null; body: string; link: string | null; attempts: number };
+
+export function composeEmailBody(title: string, linkPath: string | null): string {
+  const base = process.env.APP_URL ?? "";
+  const link = linkPath ? `${base}${linkPath}` : base;
+  return `${title}\n\nللاطلاع على التفاصيل: ${link}\n\n— وقفك`;
+}
+
+/** Dispatches up to `max` pending messages; returns what happened to each. Safe to run from several processes. */
+export async function dispatchOutbox(opts: { max?: number } = {}): Promise<{ sent: number; retried: number; failed: number }> {
+  const max = Math.max(1, Math.min(opts.max ?? 50, 500));
+  const out = { sent: 0, retried: 0, failed: 0 };
+  // a claim whose dispatcher died after its last attempt: the message failed for good (recorded, never silent)
+  await withSystem((tx) => tx.execute(sql`
+    update outbox_messages set status = 'failed', provider = 'none', claimed_at = null,
+           error = coalesce(error, 'انتهت مهلة آخر محاولة دون نتيجة')
+     where provider is null and status = 'queued' and attempts >= ${OUTBOX_MAX_ATTEMPTS}
+       and claimed_at is not null and claimed_at < now() - make_interval(mins => ${OUTBOX_LEASE_MINUTES})`));
+  const claimed = await withSystem(async (tx) => (await tx.execute<Claimed>(sql`
+    update outbox_messages set claimed_at = now(), attempts = attempts + 1
+     where id in (
+       select id from outbox_messages
+        where provider is null and status = 'queued' and attempts < ${OUTBOX_MAX_ATTEMPTS}
+          and (next_attempt_at is null or next_attempt_at <= now())
+          and (claimed_at is null or claimed_at < now() - make_interval(mins => ${OUTBOX_LEASE_MINUTES}))
+        order by id limit ${max} for update skip locked)
+     returning id, channel, to_address, subject, body, link, attempts`)).rows);
+  for (const m of claimed) {
+    const provider = m.channel === "email" ? emailProvider() : smsProvider();
+    const body = m.channel === "email" ? composeEmailBody(m.subject ?? m.body, m.link) : m.body;
+    try {
+      const ref = m.channel === "email" ? (await emailProvider().send(m.to_address, m.subject ?? "", body)).ref : (await smsProvider().send(m.to_address, body)).ref;
+      const status = provider.name === "outbox" ? "queued" : "sent";
+      await withSystem((tx) => tx.execute(sql`
+        update outbox_messages set provider = ${provider.name}, status = ${status}::outbox_status, provider_ref = ${ref ?? null}, body = ${body},
+               sent_at = ${status === "sent" ? sql`now()` : sql`null`}, claimed_at = null, error = null
+         where id = ${m.id}`));
+      out.sent++;
+    } catch (e) {
+      const error = String(e instanceof Error ? e.message : e).slice(0, 500);
+      if (m.attempts >= OUTBOX_MAX_ATTEMPTS) {
+        await withSystem((tx) => tx.execute(sql`update outbox_messages set provider = ${provider.name}, status = 'failed', error = ${error}, claimed_at = null where id = ${m.id}`));
+        out.failed++;
+      } else {
+        await withSystem((tx) => tx.execute(sql`
+          update outbox_messages set error = ${error}, claimed_at = null,
+                 next_attempt_at = now() + make_interval(mins => ${outboxBackoffMinutes(m.attempts)})
+           where id = ${m.id}`));
+        out.retried++;
+      }
+    }
+  }
+  return out;
 }

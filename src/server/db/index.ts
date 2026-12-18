@@ -97,6 +97,15 @@ export function afterCommit(tx: Tx, step: () => Promise<unknown>): void {
   else void step().catch((e) => console.error("[after-commit] a system step failed", e));
 }
 
+/**
+ * V1 S1: like afterCommit, but a transaction that is not one of withContext()/withSystem() is never run at once (its
+ * commit is not known here): the step is skipped and left to its sweep (the outbox's, scripts/outbox-worker.ts).
+ */
+export function afterCommitOnly(tx: Tx, step: () => Promise<unknown>): void {
+  const hooks = afterCommitHooks.get(tx);
+  if (hooks) hooks.push(step);
+}
+
 /** System context — background jobs, public catalog reads, link pages — on the system role's own login. */
 export async function withSystem<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
   // stage 11.1 (S11-19): a step deferred from a system transaction also waits for its commit

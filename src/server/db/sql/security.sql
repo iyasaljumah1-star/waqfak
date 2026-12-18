@@ -3113,6 +3113,61 @@ END $$;
 DROP TRIGGER IF EXISTS a0_v1_no_engine_blocks ON output_versions;
 CREATE TRIGGER a0_v1_no_engine_blocks BEFORE INSERT OR UPDATE OF sections ON output_versions FOR EACH ROW EXECUTE FUNCTION v1_refuse_engine_blocks();
 
+-- ═════════════ V1 S1 (owner's decisions of 2026-12-18, د7): the transactional outbox ═════════════
+-- A notification's e-mail and SMS are written by app_notify IN THE CALLER'S TRANSACTION, as intents in outbox_messages
+-- (provider null, status queued, dedupe key «<notification id>:<channel>»): a transaction that rolls back leaves no
+-- message, and none is sent before the commit (the dispatcher reads committed rows only). The channels are the
+-- template's, less those the recipient switched off (unless the template is locked); the address is the recipient's
+-- own, read here, never passed by the caller. Everything else app_notify did is unchanged (stage 11.1, S11-9).
+CREATE OR REPLACE FUNCTION app_notify(target uuid, tkey text, vars jsonb, w uuid, link text)
+RETURNS TABLE (title text, channels jsonb, locked boolean) LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE me uuid := app_current_user(); t notification_templates; k text; ti text; bo text; ok boolean;
+        nid uuid; p notification_preferences; rcpt record; want_email boolean; want_sms boolean;
+BEGIN
+  IF NOT app_is_system() AND me IS NULL THEN RETURN; END IF;
+  SELECT * INTO t FROM notification_templates WHERE key = tkey;
+  IF t.key IS NULL THEN RETURN; END IF;
+  IF link IS NOT NULL AND link !~ '^/(?![/\\])[A-Za-z0-9._~!$&''()*+,;=:@%/?#\[\]-]*$' THEN
+    RAISE EXCEPTION 'app_notify: a link inside the platform only' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF NOT app_is_system() AND tkey ~ '^(security|breakglass|admin)\.' AND target IS DISTINCT FROM me THEN RETURN; END IF;
+  ok := coalesce(app_is_system() OR target = me OR (
+          app_is_staff()
+          OR (EXISTS (SELECT 1 FROM users u WHERE u.id = target AND u.is_staff AND u.status = 'active') AND (w IS NULL OR app_can_access_waqf(w)))
+          OR (w IS NOT NULL AND app_can_access_waqf(w) AND (
+                EXISTS (SELECT 1 FROM waqf_memberships m WHERE m.waqf_id = w AND m.user_id = target AND m.status = 'active')
+                OR EXISTS (SELECT 1 FROM service_requests sr WHERE sr.waqf_id = w AND sr.requester_user_id = target)))), false);
+  IF ok IS NOT TRUE THEN RETURN; END IF;
+  ti := t.title_ar; bo := coalesce(t.body_ar, '');
+  FOR k IN SELECT DISTINCT m[1] FROM regexp_matches(ti || ' ' || bo, '\{(\w+)\}', 'g') AS m LOOP
+    ti := replace(ti, '{' || k || '}', left(translate(coalesce(vars ->> k, ''), '{}', '()'), 300));
+    bo := replace(bo, '{' || k || '}', left(translate(coalesce(vars ->> k, ''), '{}', '()'), 300));
+  END LOOP;
+  INSERT INTO notifications (user_id, waqf_id, type, severity, title_ar, body_ar, link) VALUES (target, w, t.key, t.severity, ti, bo, link) RETURNING id INTO nid;
+  want_email := coalesce(t.channels ? 'email', false);
+  want_sms := coalesce(t.channels ? 'sms', false);
+  IF want_email OR want_sms THEN
+    SELECT * INTO p FROM notification_preferences np WHERE np.user_id = target AND np.type = t.key;
+    IF p.user_id IS NOT NULL AND NOT t.locked THEN
+      want_email := want_email AND p.email;
+      want_sms := want_sms AND p.sms;
+    END IF;
+    SELECT x.phone, x.email INTO rcpt FROM users x WHERE x.id = target;
+    -- the message carries only the title and a link to the platform (no sensitive data), as before
+    IF want_email AND nullif(rcpt.email, '') IS NOT NULL THEN
+      INSERT INTO outbox_messages (channel, to_address, subject, body, status, dedupe_key, notification_id, link)
+      VALUES ('email', rcpt.email, ti, ti, 'queued', nid::text || ':email', nid, link) ON CONFLICT (dedupe_key) DO NOTHING;
+    END IF;
+    IF want_sms AND nullif(rcpt.phone, '') IS NOT NULL THEN
+      INSERT INTO outbox_messages (channel, to_address, subject, body, status, dedupe_key, notification_id, link)
+      VALUES ('sms', rcpt.phone, NULL, 'وقفك: ' || ti || '. التفاصيل في المنصة.', 'queued', nid::text || ':sms', nid, link) ON CONFLICT (dedupe_key) DO NOTHING;
+    END IF;
+  END IF;
+  RETURN QUERY SELECT ti, t.channels, t.locked;
+END $$;
+REVOKE ALL ON FUNCTION app_notify(uuid, text, jsonb, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_notify(uuid, text, jsonb, uuid, text) TO waqfak_app;
+
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,
 -- and pg_temp — the caller's own temporary schema — is searched FIRST unless it is named. A definer function with
