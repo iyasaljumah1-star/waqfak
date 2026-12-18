@@ -6,7 +6,7 @@ import { ForbiddenError, loadWaqfAccess, type Auth } from "@/server/authz/contex
 import { audit } from "@/server/lib/audit";
 import { rateLimit } from "@/server/lib/rate-limit";
 import { UserError } from "../_shared";
-import { answerAssessment, answerMissingDocuments, answerObligations, answerRequests, type ContextAnswer } from "./context";
+import { answerAssessment, answerMissingDocuments, answerObligations, answerRequests } from "./context";
 import { classifyIntent } from "./intents";
 import { classifyRefusal, maskPII } from "./safety";
 import { AI_DISCLOSURE, type AnswerBlock, type AskIntent, type AskResult, type Citation } from "./types";
@@ -72,8 +72,8 @@ export async function ask(auth: Auth, waqfId: string, rawQuestion: string, meta:
     let intent: AskIntent;
     let blocks: AnswerBlock[];
     let citations: Citation[] = [];
-    let provider: "local" | "external" = "local";
-    let model: string | null = null;
+    const provider: "local" | "external" = "local";
+    const model: string | null = null;
     let refusal: AskResult["refusal"];
 
     const r = classifyRefusal(question);
