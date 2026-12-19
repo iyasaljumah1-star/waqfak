@@ -142,7 +142,7 @@ test.describe.serial("portal shell & core", () => {
   });
 
   test("invite flow: in-app notification, bell count, accept, last nazir protected", async ({ browser, viewport, isMobile }, info) => {
-    test.skip(!newWaqfId, "needs the waqf registered above");
+    expect(newWaqfId, "the waqf registered above").toBeTruthy();
     // invitee signs up first so the invitation reaches them as an in-app notification
     const ctx = await browser.newContext({ ...(viewport ? { viewport } : {}), isMobile, hasTouch: isMobile });
     const invitee = await ctx.newPage();

@@ -215,7 +215,7 @@ test("registering the waqf later is a separate step: a duplicate deed is refused
   await page.getByLabel("صفتك في الوقف").selectOption("board_chair");
   // a deed already on record in the platform (another client's waqf): refused, without saying whose
   const [taken] = await sql<{ deed_no: string }>("select deed_no from waqfs where deed_no is not null and deed_no <> '' limit 1");
-  test.skip(!taken, "no waqf with a deed number to compare against");
+  expect(taken, "a waqf with a deed number to compare against").toBeTruthy();
   await page.getByLabel("رقم الصك").fill(taken.deed_no);
   await page.getByRole("button", { name: /سجّل الوقف|افتح ملف الوقف|احفظ/ }).first().click();
   await ex(page.getByText(/لا يُنشأ ملف مكرر/)).toBeVisible();

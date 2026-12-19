@@ -377,8 +377,23 @@ test.describe.serial("service flows as one operating system", () => {
 
   test("mobile: dashboard queues, request workspace and output editor fit the screen", async ({ browser, viewport }, info) => {
     test.skip(info.project.name !== "mobile", "mobile layout check");
-    const [o] = await sql<{ id: string; request_id: string }>("select id, request_id from outputs order by created_at desc limit 1");
-    test.skip(!o, "no output yet (desktop suite creates one)");
+    // each platform starts from a fresh demo state (V1 C7): with no output yet, a synthetic draft output on a demo
+    // request is made for the layout check (system login), and removed after
+    let [o] = await sql<{ id: string; request_id: string }>("select id, request_id from outputs order by created_at desc limit 1");
+    let made = "";
+    if (!o) {
+      const [r] = await sql<{ id: string }>("select id from service_requests where status not in ('draft','cancelled') order by created_at limit 1");
+      expect(r, "a demo request for the layout check").toBeTruthy();
+      [o] = await sql<{ id: string; request_id: string }>(
+        `insert into outputs (number, request_id, output_key, title, specialty, review_policy, status)
+         values ('E2E-M-' || substr(md5(random()::text), 1, 6), $1, 'e2e:mobile-layout:' || substr(md5(random()::text), 1, 8), 'مخرج اختبار عرض الجوال', 'operations', 'self_allowed', 'draft')
+         returning id, request_id`, [r.id]);
+      made = o.id;
+      await sql(`insert into output_versions (output_id, request_id, version, origin, sections) values ($1, $2, 1, 'generated',
+        jsonb_build_array(jsonb_build_object('key', 'summary', 'title', 'الملخص', 'blocks', jsonb_build_array(jsonb_build_object('type', 'text', 'text', 'نص تجريبي لاختبار العرض على الجوال.')))))`, [o.id, o.request_id]);
+      await sql("update outputs set current_version = 1 where id = $1", [o.id]);
+    }
+    try {
     const admin = await as(browser, "admin", viewport);
     for (const [url, name] of [["/admin", "queues"], [`/admin/requests/${o.request_id}`, "request"], [`/admin/requests/${o.request_id}/outputs/${o.id}`, "output"]] as const) {
       await go(admin, url);
@@ -386,6 +401,12 @@ test.describe.serial("service flows as one operating system", () => {
       const overflow = await admin.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, url).toBeLessThanOrEqual(1);
       await admin.screenshot({ path: `${shots}/ops-${name}-mobile.png`, fullPage: false });
+    }
+    } finally {
+      if (made) {
+        await sql("delete from output_versions where output_id = $1", [made]).catch(() => undefined);
+        await sql("delete from outputs where id = $1", [made]).catch(() => undefined);
+      }
     }
   });
 });

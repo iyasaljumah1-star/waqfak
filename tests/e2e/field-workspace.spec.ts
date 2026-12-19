@@ -51,8 +51,8 @@ async function findReq() {
   return reqId;
 }
 
-test("the board chair requests G09 for waqf C: waqf records are shown with their source, only the evaluation is asked", async ({ browser, viewport }, info) => {
-  test.skip(info.project.name !== "desktop", "the request is created once; the mobile run checks the pages below");
+test("the board chair requests G09 for waqf C: waqf records are shown with their source, only the evaluation is asked", async ({ browser, viewport }) => {
+  // each platform starts from a fresh demo state (V1 C7), so each creates its own request for the pages below
   const C = demo().waqfs.C;
   await sql("update service_requests set status = 'cancelled' where requester_user_id = $1 and status = 'draft'", [demo().users.chair.id]);
   await sql("update service_requests sr set status = 'cancelled' from services s where s.id = sr.service_id and s.code = 'G09' and sr.waqf_id = $1 and sr.status not in ('closed','cancelled','rejected')", [C]);
@@ -117,7 +117,8 @@ test("the board chair requests G09 for waqf C: waqf records are shown with their
 });
 
 test("the team works field by field on the unified request page", async ({ browser, viewport }, info) => {
-  test.skip(info.project.name !== "desktop" || !reqId, "runs once on the request created above");
+  test.skip(info.project.name !== "desktop", "runs once (desktop) on the request created above");
+  expect(reqId, "the request created above").toBeTruthy();
   const page = await as(browser, "ops", viewport);
   await page.goto(`/admin/requests/${reqId}#intake`);
 
@@ -185,7 +186,8 @@ test("the team works field by field on the unified request page", async ({ brows
 });
 
 test("the client completes the field, sees the team's correction with its reason, never the internal note", async ({ browser, viewport }, info) => {
-  test.skip(info.project.name !== "desktop" || !reqId, "runs once on the request created above");
+  test.skip(info.project.name !== "desktop", "runs once (desktop) on the request created above");
+  expect(reqId, "the request created above").toBeTruthy();
   const page = await as(browser, "chair", viewport);
   await page.goto(`/app/requests/${reqId}`);
   await ex(page.getByTestId("client-phase")).toBeVisible();
@@ -223,7 +225,7 @@ test("the client completes the field, sees the team's correction with its reason
 });
 
 test("permissions: outsiders are refused; a field decision cannot be written as the client", async ({ browser, viewport }) => {
-  test.skip(!(await findReq()), "needs the request created above");
+  expect(await findReq(), "the request created above").toBeTruthy();
   const page = await as(browser, "outsider", viewport);
   const a = await page.goto(`/admin/requests/${reqId}`);
   expect(page.url().includes(`/admin/requests/${reqId}`) ? a?.status() : 403).not.toBe(200);
@@ -246,7 +248,7 @@ test("permissions: outsiders are refused; a field decision cannot be written as 
 });
 
 test("mobile and desktop: the unified page reads in RTL with collapsible sections and filters", async ({ browser, viewport }) => {
-  test.skip(!(await findReq()), "needs the request created above");
+  expect(await findReq(), "the request created above").toBeTruthy();
   const page = await as(browser, "ops", viewport);
   await page.goto(`/admin/requests/${reqId}#intake`);
   await ex(page.locator("html")).toHaveAttribute("dir", "rtl");
