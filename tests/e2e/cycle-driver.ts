@@ -9,7 +9,7 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import pg from "pg";
-import { checkIntake, columnOptions, docRequired, findField, tableRows, visibleDocs, visibleFields, visibleSteps, type Answers, type Field, type ServiceForm } from "../../src/server/modules/requests/intake/engine";
+import { checkIntake, columnOptions, docRequired, evalCond, findField, tableRows, visibleDocs, visibleFields, visibleSteps, type Answers, type Field, type ServiceForm } from "../../src/server/modules/requests/intake/engine";
 import { formFor } from "../../src/server/modules/requests/intake/forms";
 import { SERVICES } from "../../src/server/seed/data/services";
 import { demo, loginAs, INTAKE_SUBMIT } from "./helpers";
@@ -64,7 +64,7 @@ function scalar(f: { type: string; label?: string; min?: number; max?: number; m
 }
 function tableValue(form: ServiceForm, f: Field, a: Answers): string {
   const cols = (f.columns ?? []).filter((c) => c.type !== "hidden");
-  const rules = form.steps.flatMap((s) => s.requireRows ?? []).filter((r) => r.field === f.key);
+  const rules = form.steps.flatMap((s) => s.requireRows ?? []).filter((r) => r.field === f.key && evalCond(r.when, a));
   const n = Math.max(f.minRows ?? 1, rules.length, 1);
   const rows = Array.from({ length: n }, (_, i) => {
     const row: Record<string, string> = {};
@@ -417,6 +417,26 @@ async function addValuations(page: Page, waqfId: string) {
     await ex(d.locator('[role="status"]').first()).toBeVisible();
   }
 }
+/** An approved investment policy (all assets in one category), prepared and approved by the client on the assets page. */
+async function addInvestmentPolicy(page: Page, waqfId: string) {
+  await go(page, `/app/w/${waqfId}/assets`);
+  const d = page.locator("details").filter({ has: page.locator("summary", { hasText: "أعدّ إصدارًا جديدًا" }) });
+  await d.locator("summary").click();
+  await d.locator('input[name="targetReturnPct"]').fill("5");
+  const risk = d.locator('select[name="riskTolerance"]');
+  const rv = (await risk.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean)))[0];
+  if (rv) await risk.selectOption(rv);
+  if (!(await d.locator('select[name="al.category"]').count())) await d.getByRole("button", { name: "أضف فئة" }).click();
+  const cat = d.locator('select[name="al.category"]').first();
+  await cat.selectOption((await cat.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean)))[0]);
+  await d.locator('input[name="al.minPct"]').first().fill("100");
+  await d.locator('input[name="al.targetPct"]').first().fill("100");
+  await d.locator('input[name="al.maxPct"]').first().fill("100");
+  await d.getByRole("button", { name: "احفظ المسودة" }).click();
+  await ex(page.getByRole("button", { name: "اعتمد السياسة" })).toBeVisible();
+  await page.getByRole("button", { name: "اعتمد السياسة" }).click();
+  await ex.poll(async () => (await sql<{ s: string }>("select status s from investment_policies where waqf_id = $1 order by version desc limit 1", [waqfId]))[0]?.s).toBe("approved");
+}
 export type Ctx = { actors: Actors; waqfId: string; client: string; log: CycleLog };
 
 // ───────────────────────── continuous services ─────────────────────────
@@ -526,6 +546,12 @@ export async function driveTeam(actors: Actors, reqId: string, log: CycleLog, un
       if (p.kind === "link") {
         const L = p.label;
         if (p.blockers) console.log(`  [${who}] blockers: ${p.blockers}`);
+        if (dctx && /نقص في مدخلات الدورة: سياسة استثمار معتمدة/.test(p.blockers ?? "") && !dctx.remedied.has("policy")) {
+          dctx.remedied.add("policy");
+          await addInvestmentPolicy(await actors.as(dctx.client), dctx.waqfId);
+          log.push(`${dctx.client}: أعدّ سياسة استثمار واعتمدها`);
+          acted = true; break;
+        }
         if (/أعدّ عرض السعر|أعدّ العقد|أعدّ نسخة معدلة/.test(L)) {
           // the commercial path is covered by requests.spec; here the service starts as an operations package
           const start = page.getByRole("button", { name: "بدء التنفيذ", exact: true });
@@ -576,6 +602,18 @@ export async function driveTeam(actors: Actors, reqId: string, log: CycleLog, un
           await ex.poll(async () => !!(await firstCycle(reqId))).toBe(true);
           acted = true; break;
         }
+        if (/اربط الاجتماع وتابع اعتماد محضره/.test(L)) {
+          // the cycle is tied to the board's meeting whose minutes are approved (the waqf's governance records)
+          const [m] = await sql<{ id: string }>("select m.id from meetings m join minutes mi on mi.meeting_id = m.id where m.waqf_id = (select waqf_id from service_requests where id = $1) and mi.status in ('approved','locked') order by m.scheduled_at desc limit 1", [reqId]).catch(() => [] as { id: string }[]);
+          if (!m) throw new Error("no board meeting with approved minutes on the waqf");
+          log.push(`${who}: اربط الاجتماع ذا المحضر المعتمد`);
+          await go(page, `/admin/requests/${reqId}#service`);
+          const form = page.locator("form").filter({ has: page.getByRole("button", { name: /^(اربط الاجتماع|غيّر الاجتماع)$/ }) }).first();
+          await form.locator('select[name="meetingId"]').selectOption(m.id);
+          await form.getByRole("button", { name: /^(اربط الاجتماع|غيّر الاجتماع)$/ }).click();
+          await ex.poll(async () => (await sql<{ m: string | null }>("select meeting_id m from service_cycles where request_id = $1 order by seq limit 1", [reqId]))[0]?.m).toBe(m.id);
+          acted = true; break;
+        }
         if (/حدّد مدة الخدمة ودوريتها/.test(L)) { log.push(`${who}: ${L}`); await setTerm(page, reqId); acted = true; break; }
         if (/أكمل مهام الدورة ثم أقفلها|أقفل الدورة بملاحظة/.test(L)) {
           const seq = await openSentCycle(reqId);
@@ -587,6 +625,23 @@ export async function driveTeam(actors: Actors, reqId: string, log: CycleLog, un
       }
     }
     if (!acted && client && (await clientAcceptsDelivery(await actors.as(client), reqId))) { log.push(`${client}: اعتماد التسليم`); acted = true; }
+    if (!acted && (await sql<{ c: string }>("select conflict_check c from service_requests where id = $1", [reqId]))[0].c === "blocked") {
+      // an independence conflict with another open service of the same waqf (the earlier cycles of this spec): the
+      // operations manager approves a reasoned exception, recorded in the operations log and the audit trail
+      const page = await actors.as("admin");
+      await go(page, `/admin/requests/${reqId}`);
+      await page.getByText("اعتماد استثناء مسبب").click();
+      await page.locator('textarea[name="justification"]').fill("الطلبات الأخرى للوقف نفسه بيانات اختبار اصطناعية لا تخل باستقلال الرأي (اختبار الدورة الآلي).");
+      await page.getByRole("button", { name: "اعتمد الاستثناء" }).click();
+      await ex.poll(async () => (await sql<{ c: string }>("select conflict_check c from service_requests where id = $1", [reqId]))[0].c).toBe("override_approved");
+      log.push("admin: اعتمد استثناءً مسببًا من قاعدة الاستقلال");
+      acted = true;
+    }
+    if (!acted) {
+      const ap = await actors.as("admin");
+      await go(ap, `/admin/requests/${reqId}`);
+      console.log(`  [admin] panel: ${(await ap.getByTestId("execution-panel").innerText({ timeout: 15_000 }).catch((e) => `(${(e as Error).message.slice(0, 80)}) ${""}`)).replace(/\s+/g, " ").slice(0, 900)}`);
+    }
     if (!acted) throw new Error(`no role can take the next step (status ${await status(reqId)}): ${log.slice(-6).join(" ← ")}`);
   }
   throw new Error(`too many steps: ${log.join(" ← ")}`);

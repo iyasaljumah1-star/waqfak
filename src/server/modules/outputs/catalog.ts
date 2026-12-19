@@ -55,7 +55,7 @@ const PROFILE_REVIEW: Record<Profile, ReviewPolicy> = {
   periodic_report: "self_allowed", nazara_report: "independent", delivery_record: "self_allowed",
 };
 
-const PROFILE_SPECIALTY: Record<Profile, OutputSpecialty> = {
+export const PROFILE_SPECIALTY: Record<Profile, OutputSpecialty> = {
   sharia_memo: "sharia", sharia_opinion: "sharia", will_text: "sharia", deed_draft: "legal",
   legal_review: "legal", legal_package: "legal",
   finance_report: "finance", finance_opinion: "finance",

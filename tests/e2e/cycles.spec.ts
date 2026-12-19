@@ -1,7 +1,8 @@
 import { test } from "@playwright/test";
 import { SERVICES } from "../../src/server/seed/data/services";
 import { isolateSpec } from "./helpers";
-import { outputsFor } from "../../src/server/modules/outputs/catalog";
+import { outputsFor, PROFILE_SPECIALTY } from "../../src/server/modules/outputs/catalog";
+import { continuousSpec } from "../../src/server/modules/operations/continuous-pure";
 import { Actors, clientApproves, cycleClosed, driveTeam, ex, go, status, submitIntake, demoWaqf, SPECIALTY_REVIEWER, type CycleLog } from "./cycle-driver";
 
 /**
@@ -28,6 +29,12 @@ export const COVERED_ELSEWHERE: Record<string, string> = {
   N02: "continuous.spec.ts «N02: follow-up per board meeting» (cycles tied to board meetings)",
 };
 
+const ON_OTHER_WAQF: Record<string, { client: string; waqf: "B" | "C"; capacity: RegExp }> = {
+  N07: { client: "waqif", waqf: "B", capacity: /ناظر|الواقف/ },
+  C06: { client: "waqif", waqf: "B", capacity: /ناظر|الواقف/ },
+  N05: { client: "chair", waqf: "C", capacity: /رئيس|مجلس/ },
+};
+
 test.describe("V1 C6 — a complete cycle per included service", () => {
   test.setTimeout(900_000);
   test("the included services are the 64 less the eight", () => {
@@ -39,19 +46,26 @@ test.describe("V1 C6 — a complete cycle per included service", () => {
     test(`${svc.code} ${svc.nameAr}: ${continuous ? "first delivery cycle" : "full cycle"}`, async ({ browser }) => {
       // the demo nazir on waqf A (the demonstration waqf with a complete, current file); a service whose applicant is
       // the waqif is asked by the same person in the capacity the form offers
-      const asWaqif = false;
-      const client = "nazir";
-      const waqf = demoWaqf().A;
+      // a service whose records live on another demonstration waqf is asked there by that waqf's own client: the family
+      // waqf (its beneficiaries and a distribution) and the board's waqf (a meeting with approved minutes)
+      const other = ON_OTHER_WAQF[svc.code];
+      const asWaqif = other?.client === "waqif";
+      const client = other?.client ?? "nazir";
+      const waqf = other ? demoWaqf()[other.waqf] : demoWaqf().A;
       // V1 C4: an independent sharia/legal/finance/investment output is approved by the consultant of its specialty
+      // (for a continuous service, the review of its cycle deliveries — continuous-pure.ts)
       const out = outputsFor(svc)[0];
-      const reviewer = out && out.review === "independent" ? SPECIALTY_REVIEWER[out.specialty] : undefined;
+      const cyc = continuousSpec(svc.code)?.delivery;
+      const cycSpecialty = cyc && "profile" in cyc && cyc.profile ? PROFILE_SPECIALTY[cyc.profile as keyof typeof PROFILE_SPECIALTY] : undefined;
+      const reviewer = continuous && cyc && "review" in cyc && cyc.review === "independent" && cycSpecialty ? SPECIALTY_REVIEWER[cycSpecialty]
+        : out && out.review === "independent" ? SPECIALTY_REVIEWER[out.specialty] : undefined;
       const actors = new Actors(browser);
       const log: CycleLog = [];
       const push = log.push.bind(log);
       log.push = (...xs: string[]) => { for (const x of xs) console.log(`[${svc.code}] ${x}`); return push(...xs); };
       try {
         const cp = await actors.as(client);
-        const reqId = await submitIntake(cp, svc.code, waqf, { capacity: asWaqif ? /الواقف/ : /ناظر الوقف|ناظر/ });
+        const reqId = await submitIntake(cp, svc.code, waqf, { capacity: other?.capacity ?? (asWaqif ? /الواقف/ : /ناظر الوقف|ناظر/) });
         log.push(`${client}: أرسل الطلب ${reqId}`);
         if (continuous) {
           await driveTeam(actors, reqId, log, async () => cycleClosed(reqId), client, reviewer, waqf);
