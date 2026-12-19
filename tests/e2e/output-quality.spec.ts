@@ -398,6 +398,8 @@ test.describe.serial("output quality: conflicts, checks, deficiency list, stages
     expect(approveForm).toBeTruthy();
 
     // ── 12 · the preparer without review rights is refused on the server ──
+    // (V1 C4: the request is assigned to the reviewer; it goes back to the preparer while the preparer works on it)
+    await assignRequestTo(admin, reqId, "موظف أول (تجريبي)");
     await go(emp, page);
     await ex(emp.getByRole("button", { name: "اعتمد المخرج" })).toHaveCount(0);
     await ex(emp.getByTestId("check-attestation").getByText("سجّل رأي المختص")).toHaveCount(0);
@@ -407,6 +409,7 @@ test.describe.serial("output quality: conflicts, checks, deficiency list, stages
 
     // ── 10 · approval with an open conflict (the data changed after the reviewer opened the page) ──
     await correct(emp, reqId, "willType", (ed) => ed.getByRole("radio", { name: PURE }).check(), "تغيير أثناء المراجعة لاختبار منع الاعتماد (اختبار آلي).");
+    await assignRequestTo(admin, reqId, "مستشار شرعي (تجريبي)");
     await go(ops, page);
     await nativePost(ops, approveForm!, { signedBy: "مستشار تجريبي — مستشار شرعي" });
     expect((await out(outputId)).status).toBe("in_review");
@@ -414,8 +417,10 @@ test.describe.serial("output quality: conflicts, checks, deficiency list, stages
     expect(ab.after.reasons.join(" ")).toContain("تعارض قائم");
     expect(ab.after.reasons.join(" ")).toContain("تغيّرت بيانات الطلب بعد إعداد هذه النسخة");
     await expect(sql("update outputs set status = 'approved' where id = $1", [outputId])).rejects.toThrow(/output_guard/);
+    await assignRequestTo(admin, reqId, "موظف أول (تجريبي)");
     await correct(emp, reqId, "willType", (ed) => ed.getByRole("radio", { name: WITH_WAQF }).check(), "أعيدت القيمة المؤكدة (اختبار آلي).");
     await fillTerms(emp, reqId);
+    await assignRequestTo(admin, reqId, "مستشار شرعي (تجريبي)");
 
     // ── 1 · consistent and complete: approved by the reviewer, with the advisor's signature ──
     await go(ops, page);

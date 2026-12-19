@@ -127,7 +127,7 @@ export const OUTBOX_LEASE_MINUTES = 10;
 /** Minutes to wait before the next attempt, after `attempts` attempts: 1, 2, 4, 8 … at most 60. */
 export const outboxBackoffMinutes = (attempts: number) => Math.min(60, 2 ** Math.max(0, attempts - 1));
 
-type Claimed = { id: number; channel: "email" | "sms"; to_address: string; subject: string | null; body: string; link: string | null; attempts: number };
+type Claimed = { id: number; channel: "email" | "sms"; to_address: string; subject: string | null; body: string; link: string | null; attempts: number; claim: string };
 
 export function composeEmailBody(title: string, linkPath: string | null): string {
   const base = process.env.APP_URL ?? "";
@@ -157,8 +157,15 @@ export async function dispatchOutbox(opts: { max?: number; ids?: number[] } = {}
           and (next_attempt_at is null or next_attempt_at <= now())
           and (claimed_at is null or claimed_at < now() - make_interval(mins => ${OUTBOX_LEASE_MINUTES}))
         order by id limit ${max} for update skip locked)
-     returning id, channel, to_address, subject, body, link, attempts`)).rows);
+     returning id, channel, to_address, subject, body, link, attempts, claimed_at::text as claim`)).rows);
   for (const m of claimed) {
+    // (follow-up review, L1) the claim is renewed just before each send, and only if it is still this dispatcher's:
+    // a slow batch whose lease ran out is not sent twice by a second dispatcher that took the rest of it
+    const renewed = await withSystem(async (tx) => (await tx.execute<{ id: number }>(sql`
+      update outbox_messages set claimed_at = now()
+       where id = ${m.id} and provider is null and status = 'queued' and claimed_at::text = ${m.claim}
+       returning id`)).rows);
+    if (!renewed.length) continue;
     const provider = m.channel === "email" ? emailProvider() : smsProvider();
     const body = m.channel === "email" ? composeEmailBody(m.subject ?? m.body, m.link) : m.body;
     // the send alone is retried on failure; once the provider has accepted it, the message is never sent again by this

@@ -3178,9 +3178,11 @@ GRANT EXECUTE ON FUNCTION app_notify(uuid, text, jsonb, uuid, text) TO waqfak_ap
 CREATE OR REPLACE FUNCTION v1_output_specialty_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE who uuid := NEW.approved_by;
 BEGIN
-  -- the policy and the specialty of an output are fixed once it is past its draft (independent review of V1, H1)
-  IF (NEW.review_policy IS DISTINCT FROM OLD.review_policy OR NEW.specialty IS DISTINCT FROM OLD.specialty) AND OLD.status <> 'draft' AND NOT app_is_system() THEN
-    RAISE EXCEPTION 'V1: an output''s review policy and specialty do not change after drafting' USING ERRCODE = 'check_violation';
+  -- the policy and the specialty of an output are those it was created with, from the output catalog: no session
+  -- changes them, in draft or after (independent reviews of V1, H1 and N1 — a draft is reached again by regenerating
+  -- or reopening, so «after drafting» was not enough); the platform's own system login only
+  IF (NEW.review_policy IS DISTINCT FROM OLD.review_policy OR NEW.specialty IS DISTINCT FROM OLD.specialty) AND NOT app_is_system() THEN
+    RAISE EXCEPTION 'V1: an output''s review policy and specialty do not change after it is created' USING ERRCODE = 'check_violation';
   END IF;
   IF NEW.status <> 'approved' OR OLD.status = 'approved' THEN RETURN NEW; END IF;
   -- the rule is that of the output as it stood (OLD), not as the update rewrites it
@@ -3254,21 +3256,28 @@ REVOKE ALL ON FUNCTION user_roles_guard(), role_permissions_guard() FROM PUBLIC;
 -- (independent review of V1, M2) an outbox message is written by the platform only: an intent by app_notify (a definer
 -- function) or a sent record by the system login. A session may not plant a message to any address, nor rewrite a
 -- pending one's recipient or text; the notifications page may still record a resend attempt
+-- (follow-up review, L2) nor hold one back: from a session the only change is one more resend attempt (attempts + 1,
+-- nothing else), and a message still waiting to be sent is not deleted (retention removes sent and failed ones)
 CREATE OR REPLACE FUNCTION v1_outbox_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  IF current_user <> 'waqfak_app' OR app_is_system() THEN RETURN NEW; END IF;
+  IF current_user <> 'waqfak_app' OR app_is_system() THEN RETURN coalesce(NEW, OLD); END IF;
   IF TG_OP = 'INSERT' THEN
     RAISE EXCEPTION 'V1: outbox messages are written by the platform only' USING ERRCODE = 'insufficient_privilege';
   END IF;
-  IF NEW.channel IS DISTINCT FROM OLD.channel OR NEW.to_address IS DISTINCT FROM OLD.to_address OR NEW.subject IS DISTINCT FROM OLD.subject
-     OR NEW.body IS DISTINCT FROM OLD.body OR NEW.provider IS DISTINCT FROM OLD.provider OR NEW.status IS DISTINCT FROM OLD.status
-     OR NEW.dedupe_key IS DISTINCT FROM OLD.dedupe_key OR NEW.notification_id IS DISTINCT FROM OLD.notification_id OR NEW.link IS DISTINCT FROM OLD.link THEN
-    RAISE EXCEPTION 'V1: an outbox message is not rewritten from a session' USING ERRCODE = 'insufficient_privilege';
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.status = 'queued' THEN
+      RAISE EXCEPTION 'V1: a message waiting in the outbox is not deleted from a session' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF NEW.attempts <> OLD.attempts + 1
+     OR (to_jsonb(NEW) - 'attempts') IS DISTINCT FROM (to_jsonb(OLD) - 'attempts') THEN
+    RAISE EXCEPTION 'V1: an outbox message is not rewritten from a session (one more resend attempt only)' USING ERRCODE = 'insufficient_privilege';
   END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS a0_v1_outbox_guard ON outbox_messages;
-CREATE TRIGGER a0_v1_outbox_guard BEFORE INSERT OR UPDATE ON outbox_messages FOR EACH ROW EXECUTE FUNCTION v1_outbox_guard();
+CREATE TRIGGER a0_v1_outbox_guard BEFORE INSERT OR UPDATE OR DELETE ON outbox_messages FOR EACH ROW EXECUTE FUNCTION v1_outbox_guard();
 
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,

@@ -179,23 +179,34 @@ describe.skipIf(!enabled)("V1 — the independent review's findings, held by the
   }
   const declare = (c: Client, id: string) => c.query(`select set_config('app.user_id', $1, true)`, [id]);
 
-  it("H1: a session cannot name another person as the approver, nor change an output's policy or specialty after drafting", async () => {
+  it("H1/N1: a session cannot name another person as the approver, nor change an output's policy or specialty (in draft or after)", async () => {
     const out = await as(async (c, admin) => {
-      const req = (await c.query(`select id from service_requests order by created_at limit 1`)).rows[0].id;
+      // a request with no open material conflict, and an output whose current version passes the transition guard, so
+      // that the V1 guard (named «zz_…», last) is the one that answers (follow-up review, L3)
+      const req = (await c.query(`select r.id from service_requests r where not exists (select 1 from data_conflicts d where d.request_id = r.id and d.status = 'open' and d.severity = 'material') order by r.created_at limit 1`)).rows[0].id;
       const consultant = (await c.query(`select ur.user_id from user_roles ur join roles r on r.id = ur.role_id where r.key = 'consultant_legal' limit 1`)).rows[0]?.user_id;
-      const o = (await c.query(`insert into outputs (number, request_id, output_key, title, specialty, review_policy, status) values ('TEST-H1-' || substr(md5(random()::text), 1, 6), $1, 'test:h1', 'مخرج اختبار', 'legal', 'independent', 'in_review') returning id`, [req])).rows[0].id;
+      const mk = async (status: string) => {
+        const o = (await c.query(`insert into outputs (number, request_id, output_key, title, specialty, review_policy, status) values ('TEST-H1-' || substr(md5(random()::text), 1, 6), $1, 'test:h1:' || $2, 'مخرج اختبار', 'legal', 'independent', 'draft') returning id`, [req, status])).rows[0].id;
+        await c.query(`insert into output_versions (output_id, request_id, version, origin, sections) values ($1, $2, 1, 'generated', '[]'::jsonb)`, [o, req]);
+        await c.query(`update outputs set current_version = 1, status = $2 where id = $1`, [o, status]);
+        return o;
+      };
+      const inReview = await mk("in_review"), draft = await mk("draft");
       await declare(c, admin);
       const r: Record<string, string> = {};
       const attempt = async (k: string, q: string, p: unknown[]) => { await c.query("savepoint s"); try { await c.query(q, p); r[k] = "accepted"; } catch (e) { r[k] = (e as Error).message; } await c.query("rollback to savepoint s"); };
-      await attempt("namesAnother", `update outputs set status = 'approved', approved_by = $2 where id = $1`, [o, consultant]);
-      await attempt("policyChange", `update outputs set review_policy = 'self_allowed' where id = $1`, [o]);
-      await attempt("specialtyChange", `update outputs set specialty = 'governance' where id = $1`, [o]);
+      await attempt("namesAnother", `update outputs set status = 'approved', approved_by = $2 where id = $1`, [inReview, consultant]);
+      await attempt("policyChange", `update outputs set review_policy = 'self_allowed' where id = $1`, [inReview]);
+      await attempt("specialtyChange", `update outputs set specialty = 'governance' where id = $1`, [inReview]);
+      await attempt("policyChangeInDraft", `update outputs set review_policy = 'self_allowed' where id = $1`, [draft]);
+      await attempt("specialtyChangeInDraft", `update outputs set specialty = 'governance' where id = $1`, [draft]);
       return r;
     });
-    expect(out).toMatchObject({
-      namesAnother: expect.stringMatching(/V1: the approver of an output is the person approving it|output_guard/),
-      policyChange: expect.stringMatching(/V1: an output's review policy and specialty do not change after drafting/),
-      specialtyChange: expect.stringMatching(/V1: an output's review policy and specialty do not change after drafting/),
+    const fixed = /V1: an output's review policy and specialty do not change after it is created/;
+    expect(out).toEqual({
+      namesAnother: expect.stringMatching(/^V1: the approver of an output is the person approving it$/),
+      policyChange: expect.stringMatching(fixed), specialtyChange: expect.stringMatching(fixed),
+      policyChangeInDraft: expect.stringMatching(fixed), specialtyChangeInDraft: expect.stringMatching(fixed),
     });
   });
 
@@ -212,17 +223,29 @@ describe.skipIf(!enabled)("V1 — the independent review's findings, held by the
     expect(out).toMatchObject({ one: expect.stringMatching(/no one gives themselves a consultant role/), two: expect.stringMatching(/no one gives a reviewer permission or the specialty override/) });
   });
 
-  it("M2: a session holding the notifications permission cannot plant or rewrite an outbox message", async () => {
+  it("M2/L2: a session holding the notifications permission cannot plant, rewrite, hold back or delete a waiting outbox message", async () => {
     const out = await as(async (c, admin) => {
+      // a waiting message of the test's own, written as the platform (before the session is declared)
+      const id = (await c.query(`insert into outbox_messages (channel, to_address, body, status) values ('sms', '0500000998', 'رسالة اختبار', 'queued') returning id`)).rows[0].id;
       await declare(c, admin);
       await c.query("set local role waqfak_app");
-      await c.query("savepoint s");
-      const plant = await c.query(`insert into outbox_messages (channel, to_address, body) values ('sms', '0500000999', 'x')`).then(() => "accepted", (e: Error) => e.message);
-      await c.query("rollback to savepoint s");
-      const rewrite = await c.query(`update outbox_messages set to_address = '0500000999' where id = (select max(id) from outbox_messages)`).then((x) => (x.rowCount ? "accepted" : "no row"), (e: Error) => e.message);
-      return { plant, rewrite };
+      const r: Record<string, string> = {};
+      const attempt = async (k: string, q: string, p: unknown[] = []) => { await c.query("savepoint s"); try { const x = await c.query(q, p); r[k] = x.rowCount ? "accepted" : "no row"; } catch (e) { r[k] = (e as Error).message; } await c.query("rollback to savepoint s"); };
+      await attempt("plant", `insert into outbox_messages (channel, to_address, body) values ('sms', '0500000999', 'x')`);
+      await attempt("rewrite", `update outbox_messages set to_address = '0500000999' where id = $1`, [id]);
+      await attempt("holdBack", `update outbox_messages set claimed_at = now() + interval '10 years' where id = $1`, [id]);
+      await attempt("exhaust", `update outbox_messages set attempts = 5 where id = $1`, [id]);
+      await attempt("deleteWaiting", `delete from outbox_messages where id = $1`, [id]);
+      await attempt("oneMoreAttempt", `update outbox_messages set attempts = attempts + 1 where id = $1`, [id]);
+      return r;
     });
-    expect(out).toMatchObject({ plant: expect.stringMatching(/V1: outbox messages are written by the platform only/) });
-    expect((out as { rewrite: string }).rewrite).toMatch(/V1: an outbox message is not rewritten from a session|no row/);
+    expect(out).toEqual({
+      plant: expect.stringMatching(/V1: outbox messages are written by the platform only/),
+      rewrite: expect.stringMatching(/V1: an outbox message is not rewritten from a session/),
+      holdBack: expect.stringMatching(/V1: an outbox message is not rewritten from a session/),
+      exhaust: expect.stringMatching(/V1: an outbox message is not rewritten from a session/),
+      deleteWaiting: expect.stringMatching(/V1: a message waiting in the outbox is not deleted from a session/),
+      oneMoreAttempt: "accepted",
+    });
   });
 });

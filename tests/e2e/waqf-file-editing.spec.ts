@@ -2,7 +2,7 @@ import { expect as baseExpect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import pg from "pg";
 import { readFileSync } from "node:fs";
-import { demo, loginAs, uniquePhone, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+import { demo, loginAs, uniquePhone, INTAKE_SUBMIT, isolateSpec, assignRequestTo } from "./helpers";
 
 isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
@@ -268,7 +268,7 @@ test.describe.serial("waqf file editing and the separation of waqfs from request
     await expect(client.getByTestId("home-requests")).toContainText("جلسة تصميم الوقف");
     const admin = await staff(browser, "admin");
     const reviewer = await staff(browser, "csharia"); // V1 C4: T01's sharia memo is approved by a sharia consultant
-    await runTeam(admin, reviewer, freeReq);
+    await runTeam(admin, reviewer, freeReq, "مستشار شرعي (تجريبي)");
     expect(await reqStatus(freeReq)).toBe("awaiting_client_approval");
     await clientApproves(client, freeReq);
     await closeRequest(admin, freeReq);
@@ -288,7 +288,7 @@ test.describe.serial("waqf file editing and the separation of waqfs from request
     await fillAndSubmit(client, linkedReq);
     const admin = await staff(browser, "admin");
     const reviewer = await staff(browser, "clegal"); // V1 C4: T04's legal review is approved by a legal consultant
-    await runTeam(admin, reviewer, linkedReq);
+    await runTeam(admin, reviewer, linkedReq, "مستشار قانوني (تجريبي)");
     await clientApproves(client, linkedReq);
     await closeRequest(admin, linkedReq);
     expect(await reqStatus(linkedReq)).toBe("closed");
@@ -459,10 +459,21 @@ async function fillAndSubmit(p: Page, id: string) {
  * The team's side through the execution panel: triage, documents verified, accepted, started as an operations package
  * (no quote), output drafted with the specialist's text, approved by another reviewer, stages, QA — until the client acts.
  */
-async function runTeam(admin: Page, ops: Page, id: string) {
+async function runTeam(admin: Page, ops: Page, id: string, reviewerName: string) {
   for (let i = 0; i < 25; i++) {
     await admin.goto(`/admin/requests/${id}?t=${Date.now()}`);
     if ((await reqStatus(id)) === "awaiting_client_approval") return;
+    // V1 C4: an output in review waits for the independent specialist reviewer, who works on a request assigned to them
+    const [inReview] = await sql<{ id: string }>("select id from outputs where request_id = $1 and status = 'in_review' order by created_at limit 1", [id]);
+    if (inReview) {
+      await assignRequestTo(admin, id, reviewerName);
+      await ops.goto(`/admin/requests/${id}/outputs/${inReview.id}`);
+      const sig = ops.getByLabel(/التوقيع/);
+      if (await sig.count()) await sig.fill("مستشار تجريبي — مستشار");
+      await ops.getByRole("button", { name: "اعتمد المخرج" }).click();
+      await expect.poll(async () => (await sql<{ s: string }>("select status s from outputs where id = $1", [inReview.id]))[0].s, { timeout: T }).toBe("approved");
+      continue;
+    }
     const btn = admin.getByTestId("next-step");
     const link = admin.getByTestId("next-step-link");
     await expect(btn.or(link).first()).toBeVisible({ timeout: T });

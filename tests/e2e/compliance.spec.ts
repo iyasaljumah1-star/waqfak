@@ -99,7 +99,8 @@ test.describe("compliance runtime", () => {
       const manual = page.locator("#manual");
       await manual.getByLabel("الالتزام").fill(title);
       // a deadline 60 days ahead (a fixed date became past with time and the obligation was then «overdue», not «upcoming»)
-      await manual.getByLabel("الموعد النهائي").fill(new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10));
+      const due = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);
+      await manual.getByLabel("الموعد النهائي").fill(due);
       await manual.getByRole("button", { name: "أضف الالتزام" }).click();
       await expect(manual.getByText("أُضيف الالتزام إلى قائمة الوقف وتقويمه.")).toBeVisible({ timeout: 30_000 });
 
@@ -127,7 +128,7 @@ test.describe("compliance runtime", () => {
       await page.goto("/app/calendar?view=list");
       await expect(page.getByRole("heading", { level: 1, name: "التقويم والالتزامات" })).toBeVisible();
       await expect(page.getByRole("link", { name: /تحديث بيانات الوقف|التغيير الجوهري|تحديث/ }).first()).toBeVisible();
-      await page.goto("/app/calendar?view=month&month=2026-12");
+      await page.goto(`/app/calendar?view=month&month=${due.slice(0, 7)}`); // the deadline's month
       await expect(page.getByRole("link", { name: title }).first()).toBeVisible();
       await shot(page, "calendar-month");
       await page.goto(`/app/w/${waqfs.A}/compliance/violations`);
