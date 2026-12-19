@@ -180,8 +180,9 @@ export async function runRetention(_: ActionState, __?: FormData): Promise<Actio
         .returning({ id: sessions.id }),
       o: await atx.delete(otpChallenges).where(lt(otpChallenges.expiresAt, ago(p.otpDays))).returning({ id: otpChallenges.id }),
     }));
-    // V1 S1: a message still waiting to be sent stays (its dispatcher sends it or records its failure)
-    const m = await tx.delete(outboxMessages).where(and(lt(outboxMessages.createdAt, ago(p.outboxDays)), ne(outboxMessages.status, "queued"))).returning({ id: outboxMessages.id });
+    // V1 S1: a message still waiting for its dispatcher stays (it is sent or its failure recorded); one kept by the
+    // «outbox» provider (no real provider configured) is removed with age like any other
+    const m = await tx.delete(outboxMessages).where(and(lt(outboxMessages.createdAt, ago(p.outboxDays)), or(isNotNull(outboxMessages.provider), ne(outboxMessages.status, "queued")))).returning({ id: outboxMessages.id });
     const rl = await tx.delete(rateLimits).where(lt(rateLimits.windowStart, ago(1))).returning({ key: rateLimits.key });
     const after = { sessions: s.length, otpChallenges: o.length, outbox: m.length, rateLimitWindows: rl.length, policy: p };
     await audit(tx, { actorUserId: auth.user.id, action: "admin.retention.run", entityType: "setting", entityId: "retention.policy", ip, userAgent, after });

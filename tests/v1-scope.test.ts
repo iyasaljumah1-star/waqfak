@@ -227,6 +227,7 @@ describe.skipIf(!enabled)("V1 — the independent review's findings, held by the
     const out = await as(async (c, admin) => {
       // a waiting message of the test's own, written as the platform (before the session is declared)
       const id = (await c.query(`insert into outbox_messages (channel, to_address, body, status) values ('sms', '0500000998', 'رسالة اختبار', 'queued') returning id`)).rows[0].id;
+      const sent = (await c.query(`insert into outbox_messages (channel, to_address, body, status, provider, sent_at) values ('sms', '0500000997', 'رسالة اختبار مرسلة', 'sent', 'test', now()) returning id`)).rows[0].id;
       await declare(c, admin);
       await c.query("set local role waqfak_app");
       const r: Record<string, string> = {};
@@ -236,16 +237,21 @@ describe.skipIf(!enabled)("V1 — the independent review's findings, held by the
       await attempt("holdBack", `update outbox_messages set claimed_at = now() + interval '10 years' where id = $1`, [id]);
       await attempt("exhaust", `update outbox_messages set attempts = 5 where id = $1`, [id]);
       await attempt("deleteWaiting", `delete from outbox_messages where id = $1`, [id]);
-      await attempt("oneMoreAttempt", `update outbox_messages set attempts = attempts + 1 where id = $1`, [id]);
+      await attempt("resendWaiting", `update outbox_messages set attempts = attempts + 1 where id = $1`, [id]);
+      // on a message already sent, one more resend attempt is the only change
+      await attempt("oneMoreAttemptOnSent", `update outbox_messages set attempts = attempts + 1 where id = $1`, [sent]);
+      await attempt("rewriteSent", `update outbox_messages set attempts = attempts + 1, error = 'x' where id = $1`, [sent]);
       return r;
     });
     expect(out).toEqual({
       plant: expect.stringMatching(/V1: outbox messages are written by the platform only/),
-      rewrite: expect.stringMatching(/V1: an outbox message is not rewritten from a session/),
-      holdBack: expect.stringMatching(/V1: an outbox message is not rewritten from a session/),
-      exhaust: expect.stringMatching(/V1: an outbox message is not rewritten from a session/),
+      rewrite: expect.stringMatching(/V1: a message waiting in the outbox is not changed from a session/),
+      holdBack: expect.stringMatching(/V1: a message waiting in the outbox is not changed from a session/),
+      exhaust: expect.stringMatching(/V1: a message waiting in the outbox is not changed from a session/),
       deleteWaiting: expect.stringMatching(/V1: a message waiting in the outbox is not deleted from a session/),
-      oneMoreAttempt: "accepted",
+      resendWaiting: expect.stringMatching(/V1: a message waiting in the outbox is not changed from a session/),
+      oneMoreAttemptOnSent: "accepted",
+      rewriteSent: expect.stringMatching(/V1: an outbox message is not rewritten from a session/),
     });
   });
 });

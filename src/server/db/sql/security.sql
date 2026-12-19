@@ -3256,8 +3256,8 @@ REVOKE ALL ON FUNCTION user_roles_guard(), role_permissions_guard() FROM PUBLIC;
 -- (independent review of V1, M2) an outbox message is written by the platform only: an intent by app_notify (a definer
 -- function) or a sent record by the system login. A session may not plant a message to any address, nor rewrite a
 -- pending one's recipient or text; the notifications page may still record a resend attempt
--- (follow-up review, L2) nor hold one back: from a session the only change is one more resend attempt (attempts + 1,
--- nothing else), and a message still waiting to be sent is not deleted (retention removes sent and failed ones)
+-- (follow-up review, L2) nor hold one back: a message waiting for its dispatcher is neither changed nor deleted from a
+-- session; on a sent or failed one the only change is one more resend attempt (attempts + 1, nothing else)
 CREATE OR REPLACE FUNCTION v1_outbox_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF current_user <> 'waqfak_app' OR app_is_system() THEN RETURN coalesce(NEW, OLD); END IF;
@@ -3265,10 +3265,15 @@ BEGIN
     RAISE EXCEPTION 'V1: outbox messages are written by the platform only' USING ERRCODE = 'insufficient_privilege';
   END IF;
   IF TG_OP = 'DELETE' THEN
-    IF OLD.status = 'queued' THEN
+    IF OLD.provider IS NULL AND OLD.status = 'queued' THEN
       RAISE EXCEPTION 'V1: a message waiting in the outbox is not deleted from a session' USING ERRCODE = 'insufficient_privilege';
     END IF;
     RETURN OLD;
+  END IF;
+  -- a message still waiting for its dispatcher is not touched from a session at all: five «resend attempts» would
+  -- otherwise exhaust it unclaimed, and it would be neither sent nor recorded as failed (final review, finding 2)
+  IF OLD.provider IS NULL AND OLD.status = 'queued' THEN
+    RAISE EXCEPTION 'V1: a message waiting in the outbox is not changed from a session' USING ERRCODE = 'insufficient_privilege';
   END IF;
   IF NEW.attempts <> OLD.attempts + 1
      OR (to_jsonb(NEW) - 'attempts') IS DISTINCT FROM (to_jsonb(OLD) - 'attempts') THEN

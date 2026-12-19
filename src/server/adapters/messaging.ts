@@ -147,7 +147,7 @@ export async function dispatchOutbox(opts: { max?: number; ids?: number[] } = {}
     update outbox_messages set status = 'failed', provider = 'none', claimed_at = null,
            error = coalesce(error, 'انتهت مهلة آخر محاولة دون نتيجة')
      where provider is null and status = 'queued' and attempts >= ${OUTBOX_MAX_ATTEMPTS}
-       and claimed_at is not null and claimed_at < now() - make_interval(mins => ${OUTBOX_LEASE_MINUTES})`));
+       and (claimed_at is null or claimed_at < now() - make_interval(mins => ${OUTBOX_LEASE_MINUTES}))`));
   const claimed = await withSystem(async (tx) => (await tx.execute<Claimed>(sql`
     update outbox_messages set claimed_at = now(), attempts = attempts + 1
      where id in (

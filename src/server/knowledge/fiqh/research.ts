@@ -27,8 +27,9 @@ export type ResearchInput = { question: string; facts: Fact[]; service?: string;
  * in the knowledge base, each with its book, author, edition, location and review standing, and the question and facts
  * as the team member gave them. The engine draws nothing from them: no reading of a text's ruling, no attribution of a
  * statement to a school, no application of a condition or exception to the facts, no comparison, no leaning — for
- * anyone, the sharia specialist included. analyze.ts / conservative.ts are not called from any runtime path
- * (tests/v1-exclusions.test.ts). Runs locally on the knowledge base: nothing is sent to any model.
+ * anyone, the sharia specialist included. The modules that read texts (analyze, conservative, visibility) were removed
+ * in V1 (tests/v1-scope.test.ts checks they are gone and that nothing imports them). Runs locally on the knowledge
+ * base: nothing is sent to any model.
  */
 export async function research(tx: Tx, x: ResearchInput): Promise<FiqhDossier> {
   const service = x.service ?? "*";

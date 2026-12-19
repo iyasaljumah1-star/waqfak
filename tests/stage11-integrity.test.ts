@@ -103,6 +103,21 @@ describe.skipIf(!enabled)("stage 11 C — database (development)", () => {
     const other = { ...b, runId: randomUUID() };
     expect(await errs([{ ...other, binding: specialistBinding(other as never) }])).toBe(1);
     // and no output version may hold it at all (security.sql «V1»): checked in tests/v1-scope.test.ts
+    // a registry row from before V1 (planted here past the triggers, in one transaction that is rolled back): the
+    // engine's text relabelled as a person's, or re-spaced, is still refused (final automated review, finding 5)
+    {
+      const { execFileSync } = await import("node:child_process");
+      const lit = (x: string) => `'${x.replace(/'/g, "''")}'`;
+      const blocks = (bs: unknown[]) => lit(JSON.stringify([{ key: "s", title: "s", blocks: bs }]));
+      const out = execFileSync("sudo", ["-n", "-u", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-At", "-d", "waqfak_dev", "-c",
+        `begin; set local session_replication_role = replica;
+         insert into engine_blocks (binding, text_sha256, run_id, writer) values (${lit(block.binding)}, ${lit(blockTextSha(text))}, ${lit(run)}, 'template');
+         set local session_replication_role = origin;
+         select specialist_block_errors(${blocks([block])}::jsonb), specialist_block_errors(${blocks([{ type: "specialist", text, by: "person", prompt: "" }])}::jsonb),
+                specialist_block_errors(${blocks([{ type: "specialist", text: text.replace(/ /g, "  "), by: "human", prompt: "" }])}::jsonb);
+         rollback;`]).toString().trim().split("\n").filter((l) => /^\d+\|\d+\|\d+$/.test(l));
+      expect(out).toEqual(["0|1|1"]); // registered engine text passes; relabelled or re-spaced, refused
+    }
     // a person's own text is not affected
     expect(await errs([{ type: "specialist", text: "نص كتبه المختص بنفسه", by: "person", prompt: "" }])).toBe(0);
     // an empty run id
