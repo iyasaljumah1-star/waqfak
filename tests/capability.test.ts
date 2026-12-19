@@ -8,7 +8,7 @@
  */
 import "dotenv/config";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, ne, notInArray } from "drizzle-orm";
 import { Client } from "pg";
 
 vi.mock("server-only", () => ({}));
@@ -94,7 +94,9 @@ describe.skipIf(!devDb)("capability tokens — use paths on the development data
     return withSystem(async (tx) => {
       const docs = await tx.select({ d: schema.documents, v: schema.documentVersions }).from(schema.documents)
         .innerJoin(schema.documentVersions, and(eq(schema.documentVersions.documentId, schema.documents.id), eq(schema.documentVersions.version, schema.documents.currentVersion)))
-        .where(and(eq(schema.documents.status, "active"), isNull(schema.documents.archivedAt), ne(schema.documents.confidentiality, "secret"), eq(schema.documentVersions.scanStatus, "clean"))).limit(2);
+        .where(and(eq(schema.documents.status, "active"), isNotNull(schema.documents.waqfId), isNull(schema.documents.archivedAt), ne(schema.documents.confidentiality, "secret"), eq(schema.documentVersions.scanStatus, "clean"),
+          // never this file's own private copies (kept until afterAll): their blobs are bound to the originals' ids
+          copies.length ? notInArray(schema.documents.id, copies) : undefined)).limit(2);
       const [u] = await tx.select({ id: schema.users.id }).from(schema.users).limit(1);
       return { docs, user: u!.id };
     });

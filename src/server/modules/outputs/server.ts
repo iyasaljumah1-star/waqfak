@@ -152,6 +152,10 @@ export async function releaseOutput(tx: Tx, rc: RequestCtx, o: OutputRow, actorI
   if (o.documentId) return o.documentId;
   const v = await versionOf(tx, o.id, o.approvedVersion);
   if (!v) throw new UserError("لا نسخة معتمدة لإرسالها.");
+  // V1 (C3): no text written by the engine reaches the client, even in a version approved before V1
+  if (v.sections.some((sec) => sec.blocks.some((b) => (b as { by?: string }).by === "engine"))) {
+    throw new UserError("هذه النسخة فيها نص كتبه المحرك، ولا يصل إلى العميل في النسخة الأولى. افتح مراجعة جديدة للمخرج ويكتبه المختص.");
+  }
   const [d] = o.deliverableId ? await tx.select({ signedBy: deliverables.signedBy }).from(deliverables).where(eq(deliverables.id, o.deliverableId)).limit(1) : [];
   let pdf: Buffer;
   try {

@@ -151,11 +151,11 @@ describe("review, edits and regeneration", () => {
   const draft = buildDraft(baseCtx(), def);
 
   it("approval policy: independent needs a non-preparer; self-approval only for an authorized manager", () => {
-    expect(approvalCheck({ policy: "independent", approverId: "a", preparers: ["a"], canReview: true, isManager: true })).toMatchObject({ ok: false });
-    expect(approvalCheck({ policy: "independent", approverId: "b", preparers: ["a"], canReview: true, isManager: false })).toEqual({ ok: true, self: false });
-    expect(approvalCheck({ policy: "self_allowed", approverId: "a", preparers: ["a"], canReview: true, isManager: true })).toEqual({ ok: true, self: true });
-    expect(approvalCheck({ policy: "self_allowed", approverId: "a", preparers: ["a"], canReview: true, isManager: false })).toMatchObject({ ok: false });
-    expect(approvalCheck({ policy: "self_allowed", approverId: "b", preparers: ["a"], canReview: false, isManager: false })).toMatchObject({ ok: false });
+    expect(approvalCheck({ policy: "independent", approverId: "a", preparers: ["a"], canReview: true, isManager: true , specialty: null })).toMatchObject({ ok: false });
+    expect(approvalCheck({ policy: "independent", approverId: "b", preparers: ["a"], canReview: true, isManager: false , specialty: null })).toEqual({ ok: true, self: false });
+    expect(approvalCheck({ policy: "self_allowed", approverId: "a", preparers: ["a"], canReview: true, isManager: true , specialty: null })).toEqual({ ok: true, self: true });
+    expect(approvalCheck({ policy: "self_allowed", approverId: "a", preparers: ["a"], canReview: true, isManager: false , specialty: null })).toMatchObject({ ok: false });
+    expect(approvalCheck({ policy: "self_allowed", approverId: "b", preparers: ["a"], canReview: false, isManager: false , specialty: null })).toMatchObject({ ok: false });
   });
 
   it("V1 C4: an independent sharia/legal/finance/investment output — the same specialty's consultant, or the override; never its preparer", () => {

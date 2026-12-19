@@ -79,7 +79,7 @@ test.describe.serial("waqf file editing and the separation of waqfs from request
     // no edit forms in the sections, and a banner pointing to the change request
     for (const [section, summary] of [["deed", "أضف شرطًا"], ["beneficiaries", "أضف مصرفًا"], ["assets", "أضف أصلًا"], ["parties", "عيّن ناظرًا"]] as const) {
       await client.goto(`/app/w/${waqfId}/${section}`);
-      await expect(client.getByTestId("founder-request-banner")).toBeVisible();
+      await expect(client.locator("#main").getByTestId("founder-request-banner")).toBeVisible(); // Next 16 may keep a hidden copy of the previous route
       await expect(client.locator("summary", { hasText: summary })).toHaveCount(0);
     }
     // a crafted request to the server action is refused, and nothing is written

@@ -80,9 +80,14 @@ async function freshLogin(page: Page, u: DemoUser) {
     await page.getByLabel("كلمة المرور").fill(u.password);
     await page.getByRole("button", { name: "ادخل" }).click();
     await page.waitForURL(/\/login\/mfa/);
-    await page.getByLabel(/الرمز من تطبيق المصادقة/).fill(await generate({ secret: u.totpSecret }));
-    await page.getByRole("button", { name: "تحقّق" }).click();
-    await page.waitForURL(/\/(app|admin)/);
+    // a code is accepted once: when another login of the same account used this window's code, the next window's is used
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await page.getByLabel(/الرمز من تطبيق المصادقة/).fill(await generate({ secret: u.totpSecret }));
+      await page.getByRole("button", { name: "تحقّق" }).click();
+      if (await page.waitForURL(/\/(app|admin)(\/|\?|$)/, { timeout: 10_000 }).then(() => true, () => false)) return;
+      await page.waitForTimeout(31_000 - (Date.now() % 30_000));
+    }
+    await page.waitForURL(/\/(app|admin)(\/|\?|$)/);
   } else {
     await login(page, u.phone);
   }
@@ -127,4 +132,17 @@ export function resetDemo() {
 /** Call at the top of a spec file: the demonstration data is reset before its first test, in each project. */
 export function isolateSpec() {
   test.beforeAll(() => resetDemo());
+}
+
+/**
+ * V1 C4: the operations manager (or an administrator) assigns the request to a staff member from the request page —
+ * the reviewer of an independent specialist output works on a request assigned to them.
+ */
+export async function assignRequestTo(page: Page, reqId: string, staffName: string) {
+  await page.goto(`/admin/requests/${reqId}?t=${Date.now()}`);
+  const select = page.getByLabel("الموظف");
+  const value = await select.locator("option", { hasText: staffName }).first().getAttribute("value");
+  await select.selectOption(value!);
+  await page.getByRole("button", { name: /^(أسند|أعد الإسناد)$/ }).click();
+  await expect(page.getByText(`مسند حاليًا إلى ${staffName}`)).toBeVisible({ timeout: 25_000 });
 }

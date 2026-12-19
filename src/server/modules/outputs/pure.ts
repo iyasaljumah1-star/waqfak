@@ -86,14 +86,14 @@ export function approvalCheck(p: {
   /** Holds approvals.direct; `separation`: the written separation policy (when it requires a second person). */
   direct?: boolean; separation?: SeparationPolicy;
   /** V1 C4: the output's specialty, the approver's global roles, and whether they hold approvals.specialty_override. */
-  specialty?: string; approverRoles?: string[]; override?: boolean;
+  specialty: string | null; approverRoles?: string[]; override?: boolean;
 }): { ok: true; self: boolean; override?: boolean } | { ok: false; error: string } {
   if (!p.canReview && !p.isManager) return { ok: false, error: "اعتماد المخرجات لمن يملك صلاحية مراجعة الجودة." };
   const prepared = p.preparers.includes(p.approverId);
   // V1 C4 (decision د5): an independent sharia, legal, finance or investment output is approved by a consultant of the
   // same specialty; otherwise only through the separate override permission, with its justification recorded (the
   // action requires it and the database checks it); its preparer never approves it, whatever their permissions
-  if (p.specialty !== undefined && isSpecialistOutput({ reviewPolicy: p.policy, specialty: p.specialty })) {
+  if (p.specialty !== null && isSpecialistOutput({ reviewPolicy: p.policy, specialty: p.specialty })) {
     const spec = p.specialty as SpecialistOutput;
     if (prepared) return { ok: false, error: "لا يعتمد المعدّ مخرجه: هذا مخرج مستقل يعتمده مختص لم يُعدّ أي نسخة منه." };
     if ((p.approverRoles ?? []).includes(SPECIALTY_ROLE[spec]) && p.canReview) return { ok: true, self: false };

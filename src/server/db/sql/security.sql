@@ -3157,10 +3157,12 @@ BEGIN
     IF want_email AND nullif(rcpt.email, '') IS NOT NULL THEN
       INSERT INTO outbox_messages (channel, to_address, subject, body, status, dedupe_key, notification_id, link)
       VALUES ('email', rcpt.email, ti, ti, 'queued', nid::text || ':email', nid, link) ON CONFLICT (dedupe_key) DO NOTHING;
+      PERFORM set_config('app.outbox_ids', concat_ws(',', nullif(current_setting('app.outbox_ids', true), ''), currval(pg_get_serial_sequence('outbox_messages', 'id'))::text), true);
     END IF;
     IF want_sms AND nullif(rcpt.phone, '') IS NOT NULL THEN
       INSERT INTO outbox_messages (channel, to_address, subject, body, status, dedupe_key, notification_id, link)
       VALUES ('sms', rcpt.phone, NULL, 'وقفك: ' || ti || '. التفاصيل في المنصة.', 'queued', nid::text || ':sms', nid, link) ON CONFLICT (dedupe_key) DO NOTHING;
+      PERFORM set_config('app.outbox_ids', concat_ws(',', nullif(current_setting('app.outbox_ids', true), ''), currval(pg_get_serial_sequence('outbox_messages', 'id'))::text), true);
     END IF;
   END IF;
   RETURN QUERY SELECT ti, t.channels, t.locked;
@@ -3176,15 +3178,27 @@ GRANT EXECUTE ON FUNCTION app_notify(uuid, text, jsonb, uuid, text) TO waqfak_ap
 CREATE OR REPLACE FUNCTION v1_output_specialty_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE who uuid := NEW.approved_by;
 BEGIN
-  IF NEW.status <> 'approved' OR OLD.status = 'approved' THEN RETURN NEW; END IF;
-  IF NEW.review_policy <> 'independent' OR NEW.specialty NOT IN ('sharia', 'legal', 'finance', 'investment') THEN RETURN NEW; END IF;
-  IF who IS NULL THEN
-    RAISE EXCEPTION 'V1: an independent % output names its approver', NEW.specialty USING ERRCODE = 'check_violation';
+  -- the policy and the specialty of an output are fixed once it is past its draft (independent review of V1, H1)
+  IF (NEW.review_policy IS DISTINCT FROM OLD.review_policy OR NEW.specialty IS DISTINCT FROM OLD.specialty) AND OLD.status <> 'draft' AND NOT app_is_system() THEN
+    RAISE EXCEPTION 'V1: an output''s review policy and specialty do not change after drafting' USING ERRCODE = 'check_violation';
   END IF;
-  IF who = NEW.submitted_by OR EXISTS (SELECT 1 FROM output_versions v WHERE v.output_id = NEW.id AND v.created_by = who) THEN
+  IF NEW.status <> 'approved' OR OLD.status = 'approved' THEN RETURN NEW; END IF;
+  -- the rule is that of the output as it stood (OLD), not as the update rewrites it
+  IF OLD.review_policy <> 'independent' OR OLD.specialty NOT IN ('sharia', 'legal', 'finance', 'investment') THEN RETURN NEW; END IF;
+  IF who IS NULL THEN
+    RAISE EXCEPTION 'V1: an independent % output names its approver', OLD.specialty USING ERRCODE = 'check_violation';
+  END IF;
+  -- the approver is the person making the change (a session cannot name another person as the approver)
+  IF NOT app_is_system() AND who IS DISTINCT FROM app_current_user() THEN
+    RAISE EXCEPTION 'V1: the approver of an output is the person approving it' USING ERRCODE = 'check_violation';
+  END IF;
+  IF who = OLD.submitted_by OR who = NEW.submitted_by OR EXISTS (SELECT 1 FROM output_versions v WHERE v.output_id = NEW.id AND v.created_by = who) THEN
     RAISE EXCEPTION 'V1: the preparer of an independent output does not approve it' USING ERRCODE = 'check_violation';
   END IF;
-  IF EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = who AND r.key = 'consultant_' || NEW.specialty) THEN
+  IF NOT EXISTS (SELECT 1 FROM users u WHERE u.id = who AND u.status = 'active' AND (u.locked_until IS NULL OR u.locked_until < now())) THEN
+    RAISE EXCEPTION 'V1: the approver''s account is not active' USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = who AND r.key = 'consultant_' || OLD.specialty) THEN
     RETURN NEW;
   END IF;
   IF EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions pm ON pm.id = rp.permission_id
@@ -3193,14 +3207,68 @@ BEGIN
                    AND a.actor_user_id = who AND a.xmin = pg_current_xact_id()::xid) THEN
     RETURN NEW;
   END IF;
-  RAISE EXCEPTION 'V1: an independent % output is approved by a consultant of that specialty (or through the override, with its justification in the audit trail)', NEW.specialty USING ERRCODE = 'check_violation';
+  RAISE EXCEPTION 'V1: an independent % output is approved by a consultant of that specialty (or through the override, with its justification in the audit trail)', OLD.specialty USING ERRCODE = 'check_violation';
 END $$;
 REVOKE ALL ON FUNCTION v1_output_specialty_guard() FROM PUBLIC;
 -- named «zz_…» so that it runs after the existing approval guards (output_guard and the basis guard keep their own
 -- refusals first); the order does not change what is refused
 DROP TRIGGER IF EXISTS a0_v1_output_specialty ON outputs;
 DROP TRIGGER IF EXISTS zz_v1_output_specialty ON outputs;
-CREATE TRIGGER zz_v1_output_specialty BEFORE UPDATE OF status ON outputs FOR EACH ROW EXECUTE FUNCTION v1_output_specialty_guard();
+CREATE TRIGGER zz_v1_output_specialty BEFORE UPDATE OF status, approved_by, submitted_by, review_policy, specialty ON outputs FOR EACH ROW EXECUTE FUNCTION v1_output_specialty_guard();
+
+-- (independent review of V1, M1) no one gives themselves a consultant role, nor the override permission, nor gives
+-- the override permission to a role they hold: the specialty rule is not self-granted
+CREATE OR REPLACE FUNCTION user_roles_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE r record;
+BEGIN
+  IF app_is_system() THEN RETURN coalesce(NEW, OLD); END IF;
+  IF NOT app_holds('admin.roles') THEN
+    RAISE EXCEPTION 'user_roles: changing roles needs admin.roles' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF TG_OP <> 'DELETE' THEN
+    r := NEW;
+    IF r.user_id = app_current_user() AND EXISTS (SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = r.role_id AND p.key LIKE 'knowledge.review.%') THEN
+      RAISE EXCEPTION 'user_roles: no one gives themselves a reviewer role' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF r.user_id = app_current_user() AND (EXISTS (SELECT 1 FROM roles x WHERE x.id = r.role_id AND x.key LIKE 'consultant\_%')
+        OR EXISTS (SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = r.role_id AND p.key = 'approvals.specialty_override')) THEN
+      RAISE EXCEPTION 'user_roles: no one gives themselves a consultant role or the specialty override' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+  END IF;
+  RETURN coalesce(NEW, OLD);
+END $$;
+CREATE OR REPLACE FUNCTION role_permissions_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF app_is_system() THEN RETURN coalesce(NEW, OLD); END IF;
+  IF NOT app_holds('admin.roles') THEN
+    RAISE EXCEPTION 'role_permissions: changing permissions needs admin.roles' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF TG_OP <> 'DELETE' AND EXISTS (SELECT 1 FROM permissions p WHERE p.id = NEW.permission_id AND (p.key LIKE 'knowledge.review.%' OR p.key = 'approvals.specialty_override'))
+     AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.role_id = NEW.role_id AND ur.user_id = app_current_user()) THEN
+    RAISE EXCEPTION 'role_permissions: no one gives a reviewer permission or the specialty override to a role they hold' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN coalesce(NEW, OLD);
+END $$;
+REVOKE ALL ON FUNCTION user_roles_guard(), role_permissions_guard() FROM PUBLIC;
+
+-- (independent review of V1, M2) an outbox message is written by the platform only: an intent by app_notify (a definer
+-- function) or a sent record by the system login. A session may not plant a message to any address, nor rewrite a
+-- pending one's recipient or text; the notifications page may still record a resend attempt
+CREATE OR REPLACE FUNCTION v1_outbox_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF current_user <> 'waqfak_app' OR app_is_system() THEN RETURN NEW; END IF;
+  IF TG_OP = 'INSERT' THEN
+    RAISE EXCEPTION 'V1: outbox messages are written by the platform only' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF NEW.channel IS DISTINCT FROM OLD.channel OR NEW.to_address IS DISTINCT FROM OLD.to_address OR NEW.subject IS DISTINCT FROM OLD.subject
+     OR NEW.body IS DISTINCT FROM OLD.body OR NEW.provider IS DISTINCT FROM OLD.provider OR NEW.status IS DISTINCT FROM OLD.status
+     OR NEW.dedupe_key IS DISTINCT FROM OLD.dedupe_key OR NEW.notification_id IS DISTINCT FROM OLD.notification_id OR NEW.link IS DISTINCT FROM OLD.link THEN
+    RAISE EXCEPTION 'V1: an outbox message is not rewritten from a session' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS a0_v1_outbox_guard ON outbox_messages;
+CREATE TRIGGER a0_v1_outbox_guard BEFORE INSERT OR UPDATE ON outbox_messages FOR EACH ROW EXECUTE FUNCTION v1_outbox_guard();
 
 -- ═════════════ Phase 10 (owner's order of 2026-11-09), N9-1: no function resolves a name the caller can shadow ═════════════
 -- A function body names tables and functions without a schema; PostgreSQL resolves them by search_path at each call,

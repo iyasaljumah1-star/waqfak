@@ -24,15 +24,17 @@ export async function notify(userId: string, key: string, vars: Record<string, s
       console.warn(`[notify] "${key}" not written (no template, or the recipient is not related to the sender)`);
       return null;
     }
-    return { external: (row.channels ?? []).some((c) => c === "email" || c === "sms") };
+    // the outbox intents app_notify wrote in this transaction (and only those are dispatched after its commit)
+    const ids = (await tx.execute<{ v: string | null }>(sql`select current_setting('app.outbox_ids', true) as v`)).rows[0]?.v ?? "";
+    return { external: (row.channels ?? []).some((c) => c === "email" || c === "sms"), ids: ids.split(",").map(Number).filter((n) => n > 0) };
   };
-  const dispatch = () => dispatchOutbox({ max: 20 }).catch((e) => console.error(`[notify] dispatch deferred to the sweep: ${e instanceof Error ? e.constructor.name : "Error"}`));
+  const dispatch = (ids: number[]) => () => dispatchOutbox({ ids, max: ids.length || 1 }).catch((e) => console.error(`[notify] dispatch deferred to the sweep: ${e instanceof Error ? e.constructor.name : "Error"}`));
   if (opts.tx) {
     const res = await run(opts.tx);
     // after the caller's commit only; a transaction this module does not know commits later — the sweep sends it
-    if (res?.external) afterCommitOnly(opts.tx, dispatch);
+    if (res?.external && res.ids.length) afterCommitOnly(opts.tx, dispatch(res.ids));
     return;
   }
   const res = await withSystem(run);
-  if (res?.external) await dispatch();
+  if (res?.external && res.ids.length) await dispatch(res.ids)();
 }

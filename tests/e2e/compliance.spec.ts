@@ -98,7 +98,8 @@ test.describe("compliance runtime", () => {
     try {
       const manual = page.locator("#manual");
       await manual.getByLabel("الالتزام").fill(title);
-      await manual.getByLabel("الموعد النهائي").fill("2026-12-15");
+      // a deadline 60 days ahead (a fixed date became past with time and the obligation was then «overdue», not «upcoming»)
+      await manual.getByLabel("الموعد النهائي").fill(new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10));
       await manual.getByRole("button", { name: "أضف الالتزام" }).click();
       await expect(manual.getByText("أُضيف الالتزام إلى قائمة الوقف وتقويمه.")).toBeVisible({ timeout: 30_000 });
 

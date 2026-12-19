@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec, assignRequestTo } from "./helpers";
 
 isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
@@ -200,6 +200,7 @@ test.describe.serial("execution engine: next step, drafted documents, verificati
     // V1 C4: a sharia consultant who did not prepare it approves, with the advisor's signature (in the editor)
     const ops = await as(browser, "ops");
     const sh = await as(browser, "csharia");
+    await assignRequestTo(admin, willReq, "مستشار شرعي (تجريبي)"); // the reviewer works on a request assigned to them
     await go(ops, `/admin/requests/${willReq}/outputs/${o.id}`);
     await ex(ops.getByTestId("approve-blocked")).toContainText("يعتمد هذا المخرج مستشار من التخصص الشرعي");
     await go(sh, `/admin/requests/${willReq}`);

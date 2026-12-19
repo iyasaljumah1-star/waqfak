@@ -51,7 +51,7 @@ describe("separation of duties (policy-driven)", () => {
     expect(separationPolicy(null)).toEqual(DEFAULT_SEPARATION);
   });
   it("outputs: independent policy — direct approver allowed and recorded; colleague rule kept for other staff; written policy wins", () => {
-    const base = { policy: "independent" as const, approverId: "u1", preparers: ["u1"], canReview: true, isManager: true };
+    const base = { policy: "independent" as const, approverId: "u1", preparers: ["u1"], canReview: true, isManager: true, specialty: "governance" };
     expect(approvalCheck(base).ok).toBe(false);
     expect(approvalCheck({ ...base, direct: true })).toEqual({ ok: true, self: true });
     const enforced = separationPolicy({ output: { enforced: true, reference: "دليل الجودة الداخلي" } });

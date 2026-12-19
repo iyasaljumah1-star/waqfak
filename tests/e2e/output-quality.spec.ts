@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec, assignRequestTo } from "./helpers";
 
 isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
@@ -371,6 +371,7 @@ test.describe.serial("output quality: conflicts, checks, deficiency list, stages
     // ── review: approval waits for the specialist's findings (V1 C4: the reviewer of an independent sharia output is a
     // sharia consultant; «ops» below is that reviewer) ──
     const ops = await as(browser, "csharia");
+    await assignRequestTo(admin, reqId, "مستشار شرعي (تجريبي)"); // the reviewer works on a request assigned to them
     await go(ops, page);
     await ex(ops.getByTestId("approve-blocked")).toContainText("بانتظار رأي المختص");
     await ex(ops.getByTestId("output-stage")).toHaveAttribute("data-stage", "in_review");

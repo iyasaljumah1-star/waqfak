@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { deflateRawSync } from "node:zlib";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
-import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec } from "./helpers";
+import { demo, loginAs, passWaqfData, INTAKE_SUBMIT, isolateSpec, assignRequestTo } from "./helpers";
 
 isolateSpec(); // V1 C7: fresh synthetic demo data before this spec, in each project
 
@@ -270,6 +270,8 @@ test.describe.serial("previews of every output, and direct approval by the syste
     await go(admin, `/admin/requests/${reqId}/outputs/${outputId}`);
     await ex(admin.getByTestId("approve-blocked")).toContainText("يعتمد هذا المخرج مستشار من التخصص المالي");
     const cf = await as(browser, "cfinance");
+    // the finance consultant reviews a request assigned to them (the operations manager reassigns it from the employee)
+    await assignRequestTo(ops, reqId, "مستشار مالي (تجريبي)");
     await go(cf, `/admin/requests/${reqId}/outputs/${outputId}`);
     await ex(cf.getByRole("button", { name: "اعتمد المخرج" })).toBeVisible(); // not a preparer yet
     await sql("update outputs set submitted_by = $1 where id = $2", [U().cfinance.id, outputId]); // the consultant submitted it in another tab
@@ -281,13 +283,13 @@ test.describe.serial("previews of every output, and direct approval by the syste
     await ex(cf.getByTestId("approve-blocked")).toContainText("لا يعتمد المعدّ مخرجه");
     await sql("update outputs set submitted_by = $1 where id = $2", [U().emp1.id, outputId]);
 
-    // 7) the finance consultant approves the employee's work; the assignment stays as it is
+    // 7) the finance consultant approves the employee's work (the employee remains its preparer)
     await go(cf, `/admin/requests/${reqId}/outputs/${outputId}`);
     await cf.getByLabel("التوقيع: اسم المستشار وصفته").fill("مستشار مالي (اختبار آلي)");
     await cf.getByRole("button", { name: "اعتمد المخرج" }).click();
     await ex.poll(() => outStatus(outputId)).toBe("approved");
     const [appr] = await sql<{ approved_by: string; self_approved: boolean; a: string }>("select o.approved_by, o.self_approved, r.assigned_to_user_id as a from outputs o join service_requests r on r.id = o.request_id where o.id = $1", [outputId]);
-    expect(appr).toEqual({ approved_by: U().cfinance.id, self_approved: false, a: U().emp1.id });
+    expect(appr).toEqual({ approved_by: U().cfinance.id, self_approved: false, a: U().cfinance.id });
     const aud = await lastAudit<{ version: number }>("outputs.approve", outputId);
     expect(aud.actor_user_id).toBe(U().cfinance.id);
     expect(aud.actor_roles).toContain("consultant_finance");

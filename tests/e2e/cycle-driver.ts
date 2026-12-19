@@ -580,7 +580,9 @@ export async function driveTeam(actors: Actors, reqId: string, log: CycleLog, un
             await btns.first().click();
             // the form re-renders the list once the server has recorded it (navigating away earlier would cancel it)
             try { await ex(btns).toHaveCount(n - 1, { timeout: 20_000 }); } catch {
-              throw new Error(`document not verified: ${(await page.getByTestId("doc-review").locator('[role="alert"]').allInnerTexts()).join(" | ").slice(0, 400)}`);
+              const why = (await page.getByTestId("doc-review").locator('[role="alert"]').allInnerTexts()).join(" | ").slice(0, 400);
+              // the same document in two slots: verifying it once covers both, the other form answers so
+              if (!/متحقق منه سابقًا/.test(why)) throw new Error(`document not verified: ${why}`);
             }
           }
           acted = true; break;

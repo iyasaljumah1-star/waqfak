@@ -61,6 +61,8 @@ export async function resendOutbox(_: ActionState, fd: FormData): Promise<Action
     if (!msg) throw new UserError("الرسالة غير موجودة.");
     if (isOtpMessage(msg.body)) throw new UserError("رموز التحقق لا يعاد إرسالها؛ انتهت صلاحيتها. يطلب المستخدم رمزًا جديدًا من صفحة الدخول.");
     if (msg.channel !== "sms" && msg.channel !== "email") throw new UserError("إعادة الإرسال متاحة للرسائل النصية والبريد فقط.");
+    // V1 S1: a message still waiting in the outbox is sent by its dispatcher (and retried by it); a resend would send it twice
+    if (msg.provider === null && msg.status === "queued") throw new UserError("الرسالة بانتظار الإرسال في صندوق الصادر، ويرسلها المرسِل تلقائيًا ويعيد المحاولة عند الفشل.");
     await tx.update(outboxMessages).set({ attempts: msg.attempts + 1 }).where(eq(outboxMessages.id, id));
     await audit(tx, { actorUserId: auth.user.id, action: "admin.outbox.resend", entityType: "outbox_message", entityId: String(id), ip, userAgent, after: { channel: msg.channel, attempts: msg.attempts + 1 } });
   });

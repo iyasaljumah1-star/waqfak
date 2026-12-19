@@ -73,7 +73,8 @@ function emailProvider(): EmailProvider {
     name: "smtp",
     async send(to, subject, body) {
       const nodemailer = await import("nodemailer");
-      const t = nodemailer.createTransport(url);
+      // timeouts well below the outbox lease (10 minutes): a hung session is not taken again while it still runs
+      const t = nodemailer.createTransport({ url, connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 60_000 } as Parameters<typeof nodemailer.createTransport>[0]);
       const info = await t.sendMail({ from, to, subject, text: body, html: `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:15px;line-height:1.8;white-space:pre-line">${body.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</div>` });
       return { ref: info.messageId };
     },
@@ -135,8 +136,11 @@ export function composeEmailBody(title: string, linkPath: string | null): string
 }
 
 /** Dispatches up to `max` pending messages; returns what happened to each. Safe to run from several processes. */
-export async function dispatchOutbox(opts: { max?: number } = {}): Promise<{ sent: number; retried: number; failed: number }> {
+export async function dispatchOutbox(opts: { max?: number; ids?: number[] } = {}): Promise<{ sent: number; retried: number; failed: number }> {
   const max = Math.max(1, Math.min(opts.max ?? 50, 500));
+  // a request dispatches only the messages its own transaction queued (the sweep takes everything else)
+  const only = opts.ids ? opts.ids.filter((n) => Number.isInteger(n) && n > 0) : null;
+  if (only && !only.length) return { sent: 0, retried: 0, failed: 0 };
   const out = { sent: 0, retried: 0, failed: 0 };
   // a claim whose dispatcher died after its last attempt: the message failed for good (recorded, never silent)
   await withSystem((tx) => tx.execute(sql`
@@ -149,6 +153,7 @@ export async function dispatchOutbox(opts: { max?: number } = {}): Promise<{ sen
      where id in (
        select id from outbox_messages
         where provider is null and status = 'queued' and attempts < ${OUTBOX_MAX_ATTEMPTS}
+          ${only ? sql`and id = any(${`{${only.join(",")}}`}::bigint[])` : sql``}
           and (next_attempt_at is null or next_attempt_at <= now())
           and (claimed_at is null or claimed_at < now() - make_interval(mins => ${OUTBOX_LEASE_MINUTES}))
         order by id limit ${max} for update skip locked)
@@ -156,14 +161,11 @@ export async function dispatchOutbox(opts: { max?: number } = {}): Promise<{ sen
   for (const m of claimed) {
     const provider = m.channel === "email" ? emailProvider() : smsProvider();
     const body = m.channel === "email" ? composeEmailBody(m.subject ?? m.body, m.link) : m.body;
+    // the send alone is retried on failure; once the provider has accepted it, the message is never sent again by this
+    // dispatcher (a failure to record it leaves the claim, and only the lease's expiry can send it once more)
+    let ref: string | undefined;
     try {
-      const ref = m.channel === "email" ? (await emailProvider().send(m.to_address, m.subject ?? "", body)).ref : (await smsProvider().send(m.to_address, body)).ref;
-      const status = provider.name === "outbox" ? "queued" : "sent";
-      await withSystem((tx) => tx.execute(sql`
-        update outbox_messages set provider = ${provider.name}, status = ${status}::outbox_status, provider_ref = ${ref ?? null}, body = ${body},
-               sent_at = ${status === "sent" ? sql`now()` : sql`null`}, claimed_at = null, error = null
-         where id = ${m.id}`));
-      out.sent++;
+      ref = m.channel === "email" ? (await (provider as EmailProvider).send(m.to_address, m.subject ?? "", body)).ref : (await (provider as SmsProvider).send(m.to_address, body)).ref;
     } catch (e) {
       const error = String(e instanceof Error ? e.message : e).slice(0, 500);
       if (m.attempts >= OUTBOX_MAX_ATTEMPTS) {
@@ -176,7 +178,14 @@ export async function dispatchOutbox(opts: { max?: number } = {}): Promise<{ sen
            where id = ${m.id}`));
         out.retried++;
       }
+      continue;
     }
+    const status = provider.name === "outbox" ? "queued" : "sent";
+    await withSystem((tx) => tx.execute(sql`
+      update outbox_messages set provider = ${provider.name}, status = ${status}::outbox_status, provider_ref = ${ref ?? null}, body = ${body},
+             sent_at = ${status === "sent" ? sql`now()` : sql`null`}, claimed_at = null, error = null
+       where id = ${m.id}`));
+    out.sent++;
   }
   return out;
 }

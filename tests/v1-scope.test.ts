@@ -164,3 +164,65 @@ describe.skipIf(!enabled)("V1 C4 — the database: an independent specialist out
     expect(await scenario(OVR, { audit: true })).toBe("approved");
   });
 });
+
+describe.skipIf(!enabled)("V1 — the independent review's findings, held by the database (development database, rolled back)", () => {
+  // a session acting as a person: the owner's connection with the person declared (app_is_system() is then false and
+  // app_current_user() is that person), and, where the role matters, the application role itself
+  async function as<T>(fn: (c: Client, admin: string) => Promise<T>): Promise<T | string> {
+    const c = new Client({ connectionString: OWNER }); await c.connect();
+    try {
+      await c.query("begin");
+      const [a] = (await c.query(`select u.id from users u join user_roles ur on ur.user_id = u.id join roles r on r.id = ur.role_id where r.key = 'super_admin' and u.status = 'active' limit 1`)).rows;
+      if (!a) return "no administrator in the development database";
+      return await fn(c, a.id);
+    } catch (e) { return (e as Error).message; } finally { await c.query("rollback").catch(() => {}); await c.end(); }
+  }
+  const declare = (c: Client, id: string) => c.query(`select set_config('app.user_id', $1, true)`, [id]);
+
+  it("H1: a session cannot name another person as the approver, nor change an output's policy or specialty after drafting", async () => {
+    const out = await as(async (c, admin) => {
+      const req = (await c.query(`select id from service_requests order by created_at limit 1`)).rows[0].id;
+      const consultant = (await c.query(`select ur.user_id from user_roles ur join roles r on r.id = ur.role_id where r.key = 'consultant_legal' limit 1`)).rows[0]?.user_id;
+      const o = (await c.query(`insert into outputs (number, request_id, output_key, title, specialty, review_policy, status) values ('TEST-H1-' || substr(md5(random()::text), 1, 6), $1, 'test:h1', 'مخرج اختبار', 'legal', 'independent', 'in_review') returning id`, [req])).rows[0].id;
+      await declare(c, admin);
+      const r: Record<string, string> = {};
+      const attempt = async (k: string, q: string, p: unknown[]) => { await c.query("savepoint s"); try { await c.query(q, p); r[k] = "accepted"; } catch (e) { r[k] = (e as Error).message; } await c.query("rollback to savepoint s"); };
+      await attempt("namesAnother", `update outputs set status = 'approved', approved_by = $2 where id = $1`, [o, consultant]);
+      await attempt("policyChange", `update outputs set review_policy = 'self_allowed' where id = $1`, [o]);
+      await attempt("specialtyChange", `update outputs set specialty = 'governance' where id = $1`, [o]);
+      return r;
+    });
+    expect(out).toMatchObject({
+      namesAnother: expect.stringMatching(/V1: the approver of an output is the person approving it|output_guard/),
+      policyChange: expect.stringMatching(/V1: an output's review policy and specialty do not change after drafting/),
+      specialtyChange: expect.stringMatching(/V1: an output's review policy and specialty do not change after drafting/),
+    });
+  });
+
+  it("M1: an administrator does not give themselves a consultant role or the specialty override", async () => {
+    const out = await as(async (c, admin) => {
+      await declare(c, admin);
+      await c.query("savepoint s");
+      const one = await c.query(`insert into user_roles (user_id, role_id) select $1, id from roles where key = 'consultant_sharia'`, [admin]).then(() => "accepted", (e: Error) => e.message);
+      await c.query("rollback to savepoint s");
+      const r = (await c.query(`select ur.role_id from user_roles ur where ur.user_id = $1 limit 1`, [admin])).rows[0].role_id;
+      const two = await c.query(`insert into role_permissions (role_id, permission_id) select $1, id from permissions where key = 'approvals.specialty_override'`, [r]).then(() => "accepted", (e: Error) => e.message);
+      return { one, two };
+    });
+    expect(out).toMatchObject({ one: expect.stringMatching(/no one gives themselves a consultant role/), two: expect.stringMatching(/no one gives a reviewer permission or the specialty override/) });
+  });
+
+  it("M2: a session holding the notifications permission cannot plant or rewrite an outbox message", async () => {
+    const out = await as(async (c, admin) => {
+      await declare(c, admin);
+      await c.query("set local role waqfak_app");
+      await c.query("savepoint s");
+      const plant = await c.query(`insert into outbox_messages (channel, to_address, body) values ('sms', '0500000999', 'x')`).then(() => "accepted", (e: Error) => e.message);
+      await c.query("rollback to savepoint s");
+      const rewrite = await c.query(`update outbox_messages set to_address = '0500000999' where id = (select max(id) from outbox_messages)`).then((x) => (x.rowCount ? "accepted" : "no row"), (e: Error) => e.message);
+      return { plant, rewrite };
+    });
+    expect(out).toMatchObject({ plant: expect.stringMatching(/V1: outbox messages are written by the platform only/) });
+    expect((out as { rewrite: string }).rewrite).toMatch(/V1: an outbox message is not rewritten from a session|no row/);
+  });
+});
